@@ -1,0 +1,10 @@
+# Name,      Type, SubType, Offset, Size,    Flags
+nvs,         data, nvs,     ,      24K,
+otadata,     data, ota,     ,       8K,     
+phy_init,    data, phy,     ,       4K,
+
+key_apple,   data, 0x81,    ,      16K,
+key_google,  data, 0x82,    ,      16K,
+
+ota_0,       app,  ota_0,   ,     960K,
+ota_1,       app,  ota_1,   ,     960K,
