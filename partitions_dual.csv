@@ -1,10 +1,10 @@
-# Name,      Type, SubType, Offset, Size,    Flags
-nvs,         data, nvs,     ,      24K,
-otadata,     data, ota,     ,       8K,     
-phy_init,    data, phy,     ,       4K,
+# Name,     Type, SubType, Offset,     Size,     Flags
+nvs,        data, nvs,     0x9000,     0x5000,
+phy_init,   data, phy,     0xE000,     0x1000,
+otadata,    data, ota,     0x10000,    0x2000,
 
-key_apple,   data, 0x81,    ,      16K,
-key_google,  data, 0x82,    ,      16K,
+ota_0,      app,  ota_0,   0x20000,    1M,
+ota_1,      app,  ota_1,   0x120000,   1M,
 
-ota_0,       app,  ota_0,   ,     960K,
-ota_1,       app,  ota_1,   ,     960K,
+key_apple,  data, ,        0x220000,   0x1000,
+key_google, data, ,        0x221000,   0x1000,
