@@ -73,3 +73,19 @@ def test_T02_backend_error(monkeypatch, capsys):
     monkeypatch.setattr(ec, "generate_private_key", fail)
     assert main(["generate", "-v"]) == 5
     assert "secret" not in str(capsys.readouterr())
+
+
+def test_T01_legacy_wrapper_import_and_options(tmp_path, monkeypatch):
+    import runpy
+    import sys
+
+    script = Path(__file__).parents[2] / "generate_keys.py"
+    runpy.run_path(str(script))
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(
+        sys, "argv", [str(script), "-p", "fixture", "-n", "2", "-tinfs", "i_agree"]
+    )
+    with pytest.raises(SystemExit) as exit_code:
+        runpy.run_path(str(script), run_name="__main__")
+    assert exit_code.value.code == 0
+    assert Path("output/fixture/device/fixture_keyfile").stat().st_size == 57

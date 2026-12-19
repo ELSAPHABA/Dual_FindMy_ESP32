@@ -65,3 +65,22 @@ def test_T02_T03_cli(tmp_path, capsys):
             set(result) == {"kind", "status", "version", "error"}
             and result["error"] == code
         )
+
+
+def test_T03_installed_cli(tmp_path):
+    import subprocess
+
+    example = Path(__file__).parents[1] / "fixtures/two.counted"
+    out = tmp_path / "example.dfmk"
+    args = ["--format", "apple-counted", "--input", str(example)]
+    for command in [
+        ["inspect", *args],
+        ["convert", *args, "--index", "0", "--output", str(out)],
+        ["validate", "--kind", "apple", "--input", str(out), "--json"],
+    ]:
+        proc = subprocess.run(
+            ["dual-findmy", *command], check=True, capture_output=True
+        )
+        assert not proc.stderr
+    assert json.loads(proc.stdout)["status"] == "VALID"
+    assert out.read_bytes()[:28] == example.read_bytes()[1:29]
