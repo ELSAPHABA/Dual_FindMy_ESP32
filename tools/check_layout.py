@@ -30,9 +30,7 @@ def check(csv_file: Path, table: bytes, config: str, size: int, target: str) -> 
     if sorted(rows) != sorted(EXPECTED):
         raise ValueError("nonstandard layout")
     for i, (name, kind, sub, offset, length) in enumerate(rows):
-        subtype = {"nvs": 2, "phy": 1, "ota": 0, "ota_0": 16, "ota_1": 17, "": 6}[
-            sub
-        ]
+        subtype = {"nvs": 2, "phy": 1, "ota": 0, "ota_0": 16, "ota_1": 17, "": 6}[sub]
         entry = struct.pack(
             "<HBBII16sI",
             0x50AA,
