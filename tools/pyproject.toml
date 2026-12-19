@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dual-findmy"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = ["cryptography>=43", "pywin32>=306; sys_platform=='win32'"]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0", "ruff==0.17.8", "mypy==2.5.0"]
+
+[project.scripts]
+dual-findmy = "dual_findmy.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
