@@ -1,6 +1,6 @@
 // Dual_FindMy_ESP32.c (improved with macless-haystack style key handling)
 
-#include <stdio.h>
+#include "protocol.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -41,8 +41,8 @@ static uint8_t g_google_key[GOOGLE_KEY_LEN];
 static bool    g_have_apple = false;
 static bool    g_have_google = false;
 
-static uint8_t adv_apple[ADV_LEN];
-static uint8_t adv_google[ADV_LEN];
+static advertisement apple;
+static advertisement google;
 
 static TimerHandle_t adv_timer = NULL;
 static int current_mode = 0; // 1=Apple, 2=Google
@@ -58,26 +58,6 @@ static esp_err_t read_partition_label(const char *label, void *dst, size_t size)
         return ESP_ERR_NOT_FOUND;
     }
     return esp_partition_read(p, 0, dst, size);
-}
-
-// ===== Build payloads (OpenHaystack + Google) =====
-static void build_apple_payload(uint8_t out[ADV_LEN], const uint8_t *public_key)
-{
-    memset(out, 0, ADV_LEN);
-    out[0] = 0x1e; out[1] = 0xff; out[2] = 0x4c; out[3] = 0x00;
-    out[4] = 0x12; out[5] = 0x19; out[6] = 0x00;
-    memcpy(&out[7], &public_key[6], 22);
-    out[29] = public_key[0] >> 6;
-    out[30] = 0x00;
-}
-
-static void build_google_payload(uint8_t out[ADV_LEN], const uint8_t *eid20)
-{
-    memset(out, 0, ADV_LEN);
-    out[0]=0x02; out[1]=0x01; out[2]=0x06;
-    out[3]=0x19; out[4]=0x16; out[5]=0xAA; out[6]=0xFE; out[7]=0x41;
-    memcpy(&out[8], eid20, 20);
-    out[28] = 0x00;
 }
 
 // ===== Advertising control =====
@@ -107,7 +87,7 @@ static void start_adv_apple(void)
 {
     if (!g_have_apple) return;
     current_mode = 1;
-    start_adv_with_payload(adv_apple, sizeof(adv_apple));
+    start_adv_with_payload(apple.data, apple.length);
     ESP_LOGI(LOG_TAG, "Advertising Apple key");
 }
 
@@ -115,7 +95,7 @@ static void start_adv_google(void)
 {
     if (!g_have_google) return;
     current_mode = 2;
-    start_adv_with_payload(adv_google, sizeof(adv_google));
+    start_adv_with_payload(google.data, google.length);
     ESP_LOGI(LOG_TAG, "Advertising Google key");
 }
 
@@ -158,12 +138,10 @@ void app_main(void)
 
     // Load keys from partitions (new macless-style)
     if (read_partition_label(PART_LABEL_APPLE, g_apple_key, APPLE_KEY_LEN) == ESP_OK) {
-        g_have_apple = true;
-        build_apple_payload(adv_apple, g_apple_key);
+        g_have_apple = protocol_build(APPLE, g_apple_key, sizeof g_apple_key, &apple);
     }
     if (read_partition_label(PART_LABEL_GOOGLE, g_google_key, GOOGLE_KEY_LEN) == ESP_OK) {
-        g_have_google = true;
-        build_google_payload(adv_google, g_google_key);
+        g_have_google = protocol_build(GOOGLE, g_google_key, sizeof g_google_key, &google);
     }
 
     ESP_ERROR_CHECK(nimble_port_init());
