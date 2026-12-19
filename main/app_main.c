@@ -176,6 +176,10 @@ void app_main(void) {
         .lab_static = true,
 #endif
     };
+#if !defined(CONFIG_DFM_CONSOLE) && CONFIG_DFM_STOP_GPIO < 0
+    // No reachable local stop path. Keep this profile diagnostic-only.
+    cfg.apple = cfg.google = false;
+#endif
     controller_init(cfg);
     rc = radio_init(notify);
     if (rc)

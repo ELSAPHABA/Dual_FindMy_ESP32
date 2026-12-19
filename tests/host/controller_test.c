@@ -4,7 +4,7 @@
 
 static record_status slots[3];
 static uint32_t now;
-static bool saved, active, cancel, stop_on_config, read_fail, write_fail;
+static bool pressed, saved, active, cancel, stop_on_config, read_fail, write_fail;
 static unsigned starts, configs, stops;
 static stage failure;
 static uint32_t millis(void) { return now; }
@@ -51,7 +51,7 @@ int latch_write(bool value) {
     saved = value;
     return 0;
 }
-bool button_down(void) { return false; }
+bool button_down(void) { return pressed; }
 void indicator(bool on) { (void)on; }
 static void boot(void) {
     active = false;
@@ -133,6 +133,12 @@ int main(void) {
     assert(snapshot().state == WAIT_SYNC && controller_wait() == UINT32_MAX);
     controller_notice(HOST_SYNC, 0, 0);
     assert(active);
+    pressed = true;
+    now += 1500;
+    controller_tick();
+    assert(saved && !active && snapshot().state == IDLE);
+    pressed = false;
+    assert(!controller_request(CMD_RESUME));
     write_fail = true;
     assert(controller_request(CMD_STOP) == -15 && !active && snapshot().stop_latched);
     read_fail = true;

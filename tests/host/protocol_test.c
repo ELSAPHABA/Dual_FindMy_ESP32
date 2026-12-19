@@ -22,5 +22,9 @@ int main(void) {
         assert(ad.policy == STATIC_ADDRESS && ad.length == 31 && !memcmp(apple, ad.data, 31));
         assert(!memcmp(addr, ad.address, 6));
     }
+    memset(k, 0, 6);
+    assert(!protocol_build(APPLE, k, 28, &ad));
+    memset(k, 255, 6);
+    assert(!protocol_build(APPLE, k, 28, &ad));
     assert(!protocol_build(GOOGLE, k, 28, &ad) && !ad.length);
 }

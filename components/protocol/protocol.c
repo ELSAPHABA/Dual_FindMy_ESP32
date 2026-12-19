@@ -15,6 +15,14 @@ bool protocol_build(mode_t_df kind, const uint8_t *input, size_t n, advertisemen
     if (!any || all == 255)
         return false;
     if (kind == APPLE) {
+        // The 46 random bits of a static BLE address must not be constant.
+        unsigned any_bit = input[0] & 0x3f, all_bits = input[0] | 0xc0;
+        for (unsigned i = 1; i < 6; i++) {
+            any_bit |= input[i];
+            all_bits &= input[i];
+        }
+        if (!any_bit || all_bits == 255)
+            return false;
         uint8_t prefix[] = {0x1e, 0xff, 0x4c, 0, 0x12, 0x19, 0};
         memcpy(out->data, prefix, sizeof prefix);
         memcpy(out->data + 7, input + 6, 22);

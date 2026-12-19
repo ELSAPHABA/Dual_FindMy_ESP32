@@ -34,12 +34,18 @@ void controller_fault(stage where, int error) {
     indicator(s.active_mode != NONE);
 }
 
+static int stop(void);
+
 static void execute(action cmd) {
     // One synchronous driver result per step. A pending STOP/RESET wins
     // before every new operation, including restart after a successful stop.
     while (cmd != NO_ACTION) {
-        if (cfg.interrupted() || button_down())
+        if (cfg.interrupted())
             return;
+        if (button_down()) {
+            stop();
+            return;
+        }
         int rc;
         const advertisement *ad = &ads[s.requested_mode];
         switch (cmd) {
@@ -178,6 +184,8 @@ int controller_request(local_command command) {
         stop();
         return -5;
     }
+    if (s.state == IDLE && s.stop_latched)
+        return -5;
     if (s.state != ACTIVE)
         return -6;
     rc = latch_write(false);
@@ -197,12 +205,15 @@ void controller_notice(ble_notice type, uint32_t operation, int error) {
     if (type == HOST_RESET) {
         armed = false;
         emit(RESET_HOST);
-        s.last_stage = HOST;
-        s.error = error;
+        if (s.state != ERROR_STATE) {
+            s.last_stage = HOST;
+            s.error = error;
+        }
     } else if (type == HOST_SYNC) {
         if (s.synced || !radio_synced())
             return;
         if (radio_active()) {
+            s.synced = true;
             controller_fault(HOST, -1);
             return;
         }
