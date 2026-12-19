@@ -11,3 +11,6 @@ add_executable(record_test record_test.c ${C}/storage/record.c)
 add_test(NAME T04_T06 COMMAND record_test ${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/vectors.hex)
 add_executable(fsm_test fsm_test.c ../../main/app_fsm.c)
 add_test(NAME T05_T08_T09_T10_T11_T12_T15 COMMAND fsm_test)
+add_executable(controller_test controller_test.c ../../main/app_fsm.c ../../main/app_controller.c
+    ${C}/protocol/protocol.c ${C}/device_manager/command.c)
+add_test(NAME T05_T08_T12_T15_adapters COMMAND controller_test)
