@@ -6,3 +6,39 @@
 - R01, R02 재현. 임시 폴더에서 고정 합성 값 1로 원본 실행 시 기존 파일 삭제와 verbose 개인키 출력 확인. 종료 후 단일 counted 파일 29바이트, 기존 C는 앞 28바이트만 소비.
 - R01 수정. 암호 라이브러리 생성 API, 경로 제한, 배타 생성, 별도 private 내보내기 및 COMPLETE 도입. 종전 CLI는 새 패키지에 위임. 시작한 폴더는 실패 시에도 덮어쓰지 않는다.
 - Python 3.12.16 Linux, pytest tests/tools T01~02 4건 통과. Windows ACL은 검증 대기. R02~05는 저장·제어 단계에서 처리한다.
+
+### Session 1 · 2026-12-20 · P1~P9
+
+기준은 main 1d32690이다. [소스·시험 4cec72f](https://github.com/ELSAPHABA/Dual_FindMy_ESP32/commit/4cec72f8815bd0831e96b7bf6b79852a34da899e)까지 검증했다. 원본 대조 문서 세 편과 명세에 따른 합성 입력만 사용했다. 연결된 사용자 PC와 실기기가 없어 GitHub에서 받은 격리 복제본으로 작업했다. 사용자 작업 폴더, 실제 키와 장치 Flash는 변경하지 않았다.
+
+| 단계 | 상태 | 근거와 한계 |
+| --- | --- | --- |
+| P0 | VERIFIED (Linux) | T01~02. 같은 접두사와 동시 생성, 경로 이탈, 오류 및 비노출 확인. Windows ACL 실증은 대기 |
+| P1 | VERIFIED | T13. ESP-IDF 5.5.2 네 타깃 독립 빌드·재빌드·크기·파티션 검사. 2 MiB와 슬롯 초과, 표 손상 거부 |
+| P2 | VERIFIED (빌드·호스트) | protocol, storage, ble_manager, device_manager 분리. T07 합성 Apple 256개 및 Google 31바이트 통과. 각 ELF에 app_main 1개 확인 |
+| P3 | VERIFIED (오프라인) | T03~06. 공통 고정 벡터, CRC, 종류, 버전, 길이, 패딩, 읽기 실패 및 슬롯 조합 시험 |
+| P4 | IN_PROGRESS | T08~12, T15 모의 제어기 통과. 무선 주소 실측, 실제 큐 포화와 호스트 종료·자원 회수는 미검증 |
+| P5 | VERIFIED (Linux) | 설치한 CLI 및 기존 스크립트 시험. T14 두 영역 삭제와 바이트별 쓰기 사이 재시작 및 복구 모의 검증 |
+| P6 | IN_PROGRESS | 네 명령과 GPIO 선택 설정 구현. 모의 오류 및 취소 시험 통과. 실제 UART·USB·버튼 동작 미확인 |
+| P7 | BLOCKED | 보드와 전류 계측기가 없어 T16 및 24시간 시험 미실행 |
+| P8 | DEFERRED | 2 MiB, OTA 전송, 보안 부팅, 심층 절전 신규 도입 보류 |
+| P9 | IN_PROGRESS | 호스트 및 빌드 결과만 확보. 무선·보드 검증 전 실사용 배포 보류 |
+
+#### 결정 및 재현 기록
+
+- 커밋된 sdkconfig와 esp32의 새 defaults를 대조했다. 4 MiB, 사용자 CSV, NimBLE 4역할, ESP32 모뎀 절전, INFO 기본 로그, 크기 최적화를 유지했다. NimBLE 로그는 식별자 보호를 위해 껐다. 메인 태스크 스택은 6144바이트다. 타깃 강제 설정과 생성물 추적은 제거했다.
+- 초기 C6/H2 빌드는 기존 esp_nimble_hci.h 포함에서 실패했다. 불필요한 헤더를 제거하고 고정 버전의 공용 NimBLE API를 사용했다. 빈 data subtype은 실제 생성된 표의 0x06과 비교한다. 두 OTA 및 두 데이터 영역은 그대로다.
+- R04~05. 단발 타이머는 제어 태스크 하나의 절대 만료 시각과 알림 대기로 구현했다. 별도 타이머 객체의 생성·시작·취소 API가 없으므로 그 API의 장애 주입은 해당하지 않는다. T11은 큐 유실 신호와 GAP 종료를 시험했다. STOP/RESET은 일반 큐와 독립된 플래그로 처리한다. NimBLE 구성·시작·정지의 동기 반환은 즉시 후속 이벤트로 넘기고 GAP 완료는 작업 번호로 대조한다.
+- 최초 상태 시험에서 저장 오류에 NO_ACTION을 기대했으나 설계상 VERIFY_INACTIVE가 필요해 해당 검증을 수정했다. T08은 시계 순환·1,499/1,500 ms·긴 지연을 포함한다. T15는 모의 10,000회 교대와 100회 재초기화·정지를 포함한다.
+- 초기 미설정 중지 값은 안전을 위해 true로 취급한다. 확인되지 않은 Apple 정적 주소 정책은 실험 옵션으로 분리했다. 정지 저장에 실패하면 전원 재인가 후 이전 값이 남을 수 있다. 실패 응답을 받으면 이관을 중단한다.
+- Linux, Python 3.12.16, GCC 14.2. README의 호스트 명령 기준 CTest 5/5, pytest 11/11, Ruff 및 mypy 통과. 로컬 LeakSanitizer는 ptrace 환경에서 실행 자체가 실패했다. 누수 검사를 제외한 ASan·UBSan 5/5 통과. GitHub의 호스트 작업에는 누수 검사를 포함했다.
+- [중간 통합 CI](https://github.com/ELSAPHABA/Dual_FindMy_ESP32/actions/runs/50522569607) 5개 성공. [소스·시험 CI](https://github.com/ELSAPHABA/Dual_FindMy_ESP32/actions/runs/50522859545)와 [최신 브랜치 실행](https://github.com/ELSAPHABA/Dual_FindMy_ESP32/actions?query=branch%3Arefactor%2Fdfmk-v1)에서 커밋별 결과를 확인한다.
+
+| 타깃 | 로컬 앱 바이트 | 1 MiB 슬롯 잔여 바이트 | 빌드 / 재빌드 / 표 | 부팅 / BLE / 서비스 |
+| --- | ---: | ---: | --- | --- |
+| esp32 | 464112 | 584464 | 통과 | 미검증 |
+| esp32c3 | 495792 | 552784 | 통과 | 미검증 |
+| esp32c6 | 589056 | 459520 | 통과 | 미검증 |
+| esp32h2 | 608368 | 440208 | 통과 | 미검증 |
+
+다음 작업은 [실기기 시험표](../../tests/hardware/README.md) 순서로 진행한다. 승인된 보드에서 중지 상태와 백업을 먼저 확인한다. 회귀 시 기존 앱과 그에 맞는 두 슬롯 백업으로 복구한다. 실키·위치·계정 자료는 기록에 넣지 않는다.

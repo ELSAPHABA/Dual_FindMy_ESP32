@@ -29,3 +29,11 @@ jobs:
       - run: python -m mypy tools/src
       - run: cmake -S tests/host -B build/host && cmake --build build/host
       - run: ctest --test-dir build/host --output-on-failure --no-tests=error
+      - name: Check host memory and undefined behavior
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          cmake -S tests/host -B build/sanitize -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -no-pie"
+          cmake --build build/sanitize
+          ctest --test-dir build/sanitize --output-on-failure --no-tests=error
