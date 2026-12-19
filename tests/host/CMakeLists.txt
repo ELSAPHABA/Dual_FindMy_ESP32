@@ -14,3 +14,6 @@ add_test(NAME T05_T08_T09_T10_T11_T12_T15 COMMAND fsm_test)
 add_executable(controller_test controller_test.c ../../main/app_fsm.c ../../main/app_controller.c
     ${C}/protocol/protocol.c ${C}/device_manager/command.c)
 add_test(NAME T05_T08_T12_T15_adapters COMMAND controller_test)
+add_executable(migration_test migration_test.c ../../main/app_fsm.c ../../main/app_controller.c
+    ${C}/storage/record.c ${C}/protocol/protocol.c)
+add_test(NAME T14 COMMAND migration_test ${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/vectors.hex)
