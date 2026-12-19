@@ -104,8 +104,13 @@ static void run(void) {
             post_stop();
         held = down;
         unsigned pending = atomic_exchange(&flags, 0);
-        if (pending & STOP_BIT)
+        if (pending & STOP_BIT) {
             stop_result = controller_request(CMD_STOP);
+#ifndef CONFIG_DFM_CONSOLE
+            if (stop_result)
+                printf("stop failed stage=%d error=%d\n", snapshot().last_stage, stop_result);
+#endif
+        }
         if (pending & RESET_BIT)
             controller_notice(HOST_RESET, 0, atomic_load(&reset_reason));
         if (pending & LOST_BIT)
