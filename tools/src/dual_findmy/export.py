@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import stat
+import sys
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -28,7 +29,7 @@ def private_directory(path: Path, *, reuse: bool = False) -> None:
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & 1024:
         raise PermissionError
-    if os.name == "nt":
+    if sys.platform == "win32":
         import win32api  # type: ignore[import]
         import win32security as sec  # type: ignore[import]
 
@@ -38,8 +39,17 @@ def private_directory(path: Path, *, reuse: bool = False) -> None:
         acl.AddAccessAllowedAceEx(sec.ACL_REVISION, 3, 0x1F01FF, owner)
         # Only adjust newly created, empty directories. Existing roots must be private.
         if not reuse:
-            sec.SetNamedSecurityInfo(str(path), 1, 0x80000004, None, None, acl, None)
-        sd = sec.GetNamedSecurityInfo(str(path), 1, 5)
+            flags = (
+                sec.DACL_SECURITY_INFORMATION | sec.PROTECTED_DACL_SECURITY_INFORMATION
+            )
+            sec.SetNamedSecurityInfo(
+                str(path), sec.SE_FILE_OBJECT, flags, None, None, acl, None
+            )
+        sd = sec.GetNamedSecurityInfo(
+            str(path),
+            sec.SE_FILE_OBJECT,
+            sec.OWNER_SECURITY_INFORMATION | sec.DACL_SECURITY_INFORMATION,
+        )
         actual = sd.GetSecurityDescriptorDacl()
         if (
             sd.GetSecurityDescriptorOwner() != owner

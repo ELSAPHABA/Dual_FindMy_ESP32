@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -36,7 +37,18 @@ def test_T01_T02_preserve_and_redact(capsys):
     assert main(args) == 4
     for p, data, modified in before:
         assert p.read_bytes() == data and p.stat().st_mtime_ns == modified
-        if os.name != "nt":
+        if os.name == "nt":
+            import win32security as sec
+
+            sd = sec.GetNamedSecurityInfo(
+                str(p),
+                sec.SE_FILE_OBJECT,
+                sec.OWNER_SECURITY_INFORMATION | sec.DACL_SECURITY_INFORMATION,
+            )
+            acl = sd.GetSecurityDescriptorDacl()
+            assert acl.GetAceCount() == 1
+            assert acl.GetAce(0)[2] == sd.GetSecurityDescriptorOwner()
+        else:
             assert p.stat().st_mode & 0o777 == 0o600
     captured = capsys.readouterr()
     for value in [secret, export.b64(key.read_bytes()[1:]), "demo"]:
@@ -60,8 +72,16 @@ def test_T01_escape():
     for arg in ["-p", "-y"]:
         for name in ["../escape", "/tmp/path", r"..\path", "NUL", "."]:
             assert main(["generate", arg, name]) == 3
-    Path("elsewhere").mkdir()
-    Path("output").symlink_to("elsewhere", target_is_directory=True)
+    export.private_directory(Path("elsewhere"))
+    try:
+        Path("output").symlink_to("elsewhere", target_is_directory=True)
+    except OSError as exc:
+        if os.name != "nt" or exc.winerror != 1314:
+            raise
+        # A directory junction exercises the reparse-point guard without symlink privileges.
+        subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", "output", "elsewhere"], check=True
+        )
     assert main(["generate"]) == 4
     assert not list(Path("elsewhere").iterdir())
 
