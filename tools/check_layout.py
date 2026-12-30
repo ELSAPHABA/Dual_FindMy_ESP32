@@ -17,7 +17,7 @@ EXPECTED = [
 ]
 
 
-def check(csv_file: Path, table: bytes, config: str, size: int, target: str) -> None:
+def check_table(csv_file: Path, table: bytes) -> None:
     rows = []
     for row in csv.reader(csv_file.read_text().splitlines(), skipinitialspace=True):
         if not row or row[0].startswith("#"):
@@ -49,6 +49,10 @@ def check(csv_file: Path, table: bytes, config: str, size: int, target: str) -> 
         0xC00 - end - 32
     ):
         raise ValueError("table checksum or padding")
+
+
+def check(csv_file: Path, table: bytes, config: str, size: int, target: str) -> None:
+    check_table(csv_file, table)
     options = {
         f'CONFIG_IDF_TARGET="{target}"',
         'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"',

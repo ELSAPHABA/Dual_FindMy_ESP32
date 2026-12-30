@@ -6,7 +6,7 @@ This repository includes an [AGPL-3.0 license](LICENSE). See the [server build n
 
 Android 전용 Kotlin 앱(OpenHaystack·Google Find My 통합 조회), Docker Compose 서버, 키 발급 및 ESP32 플래싱 도구의 개발 계획은 [Dual FindMy 기능명세서](docs/Functional_Specification_202612.md)에 정리했다.
 
-[Phase 1~2 서버 실행, 계정 설정 및 시험](server/README.md) · [개발 진행 기록](docs/development/DUAL_FINDMY_PROGRESS.md)
+[Phase 1~2 서버 실행 및 계정 설정](server/README.md) · [Phase 3 키 발급과 ESP32 플래싱](docs/PC_Tools.md) · [개발 진행 기록](docs/development/DUAL_FINDMY_PROGRESS.md)
 
 ## Build
 
@@ -18,7 +18,7 @@ PlatformIO is a reference for esp32dev only. Do not flash 2 MiB devices.
 
 ## 사용 전 확인
 
-본인 소유 또는 명시적 동의를 받은 시험 보드에만 사용한다. 이 저장소는 BLE 송신 펌웨어와 오프라인 변환 도구를 제공한다. 계정 등록, 위치 조회, 서비스 수락, 원치 않는 추적 방지 기능의 완전한 구현은 검증 범위에 포함되지 않는다. 고정된 광고 값과 주소로 근거리에서 장치를 식별할 수 있다.
+본인 소유 또는 명시적 동의를 받은 시험 보드에만 사용한다. 이 저장소는 BLE 송신 펌웨어, PC 관리 도구와 조회 서버를 제공한다. 실제 계정 등록부터 위치 조회까지의 통합 동작과 원치 않는 추적 방지 기능은 완전히 검증되지 않았다. 고정된 광고 값과 주소로 근거리에서 장치를 식별할 수 있다.
 
 - 기존의 raw 데이터 또는 개수 헤더가 있는 파일을 펌웨어에 직접 쓰면 안 된다. DFMK v1만 허용한다. 펌웨어는 누락·손상된 파티션을 지우지 않는다.
 - 초기 NVS 설정이 없으면 중지를 유지한다. 두 파티션이 비었으면 UNCONFIGURED다. 명시적으로 resume이 성공하면 중지 플래그가 해제되며 이후 부팅 때 자동 시작할 수 있다.

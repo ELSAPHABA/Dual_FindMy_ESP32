@@ -1,0 +1,26 @@
+diff --git a/SpotApi/CreateBleDevice/create_ble_device.py b/SpotApi/CreateBleDevice/create_ble_device.py
+index 9466319..6a8f151 100644
+--- a/SpotApi/CreateBleDevice/create_ble_device.py
++++ b/SpotApi/CreateBleDevice/create_ble_device.py
+@@ -17,5 +17,5 @@ from SpotApi.spot_request import spot_request
+ 
+ 
+-def register_esp32():
++def register_esp32(*, name=None):
+ 
+     owner_key = get_owner_key()
+@@ -29,5 +29,5 @@ def register_esp32():
+ 
+     # Description
+-    register_request.description.userDefinedName = "GoogleFindMyTools µC"
++    register_request.description.userDefinedName = name or "GoogleFindMyTools µC"
+     register_request.description.deviceType = SpotDeviceType.DEVICE_TYPE_BEACON
+ 
+@@ -83,4 +83,7 @@ def register_esp32():
+     spot_request("CreateBleDevice", bytes_data)
+ 
++    if name is not None:
++        return eid
++
+     print("Registered device successfully. Copy the Advertisement Key below. It will not be shown again.")
+     print("Afterward, go to the folder 'GoogleFindMyTools/ESP32Firmware' or 'GoogleFindMyTools/ZephyrFirmware' and follow the instructions in the README.md file.")

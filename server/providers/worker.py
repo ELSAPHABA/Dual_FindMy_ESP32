@@ -105,10 +105,65 @@ def refresh(identifier):
     return {"status": "not_registered"}
 
 
+def issue_google(request):
+    """Only called via local Docker exec. Never expose issuance through HTTP."""
+    from FMDNCrypto.eid_generator import generate_eid
+    from NovaApi.ExecuteAction.LocateTracker.decrypt_locations import (
+        is_mcu_tracker,
+        retrieve_identity_key,
+    )
+    from NovaApi.ListDevices.nbe_list_devices import request_device_list
+    from ProtoDecoders.decoder import parse_device_list_protobuf
+    from SpotApi.CreateBleDevice.create_ble_device import register_esp32
+
+    def trackers():
+        devices = parse_device_list_protobuf(request_device_list())
+        return {
+            d.identifierInformation.canonicIds.canonicId[0].id: d
+            for d in devices.deviceMetadata
+            if is_mcu_tracker(d.information.deviceRegistration)
+            and d.identifierInformation.canonicIds.canonicId
+        }
+
+    items = trackers()
+    action = request["action"]
+    if action == "list":
+        return {"items": [[k, v.userDefinedDeviceName] for k, v in items.items()]}
+    if action == "existing":
+        key = request["id"]
+        device = items[key]
+    elif action == "create":
+        name = request["name"]
+        if any(d.userDefinedDeviceName == name for d in items.values()):
+            raise ValueError("duplicate")
+        expected = register_esp32(name=name)
+        matches = [
+            (k, d) for k, d in trackers().items() if d.userDefinedDeviceName == name
+        ]
+        ((key, device),) = matches
+    else:
+        raise ValueError("action")
+    eid = generate_eid(retrieve_identity_key(device.information.deviceRegistration), 0)
+    if action == "create" and expected != eid:
+        raise ValueError("registration mismatch")
+    return {"google_id": key, "eid": eid.hex()}
+
+
 def run(provider, operation, identifier):
     state = credentials(provider)
     if state != "configured" or operation == "status":
         return {"status": state}
+    if provider == "google":
+        import fcntl
+
+        # Share the cache writer lock with the PC tool's Docker exec process.
+        lock = Path(os.environ["GOOGLE_SECRETS_FILE"]).with_suffix(".lock").open("a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"status": "busy"}
+        if operation == "issue":
+            return issue_google(json.loads(identifier))
     try:
         if provider == "apple":
             reports = apple(identifier)
@@ -152,6 +207,8 @@ if __name__ == "__main__":
             )
         except (TypeError, KeyError, ValueError, OSError):
             sys.exit("Invalid credentials or volume. No replacement made.")
+    elif sys.argv[1:] == ["issue"] and sys.stdout.isatty():
+        sys.exit("Use issue_keys.py")
     else:
         with contextlib.redirect_stdout(sys.stderr):
             try:

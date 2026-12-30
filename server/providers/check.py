@@ -121,6 +121,68 @@ class ProviderTests(unittest.TestCase):
             )
 
     @unittest.skipUnless(service.PROVIDER == "google", "Google only")
+    def test_registration_payload(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from ProtoDecoders.DeviceUpdate_pb2 import RegisterBleDeviceRequest
+        from SpotApi.CreateBleDevice import create_ble_device as create
+
+        output = StringIO()
+        with (
+            patch.object(create, "get_owner_key", return_value=bytes(range(32))),
+            patch.object(create, "spot_request") as send,
+            redirect_stdout(output),
+        ):
+            eid = create.register_esp32(name="demo")
+        scope, raw = send.call_args.args
+        request = RegisterBleDeviceRequest.FromString(raw)
+        self.assertEqual(scope, "CreateBleDevice")
+        self.assertEqual(request.description.userDefinedName, "demo")
+        self.assertEqual(len(eid), 20)
+        self.assertNotIn(eid.hex(), output.getvalue())
+        entries = request.e2eePublicKeyRegistration.publicKeyIdList.publicKeyIdInfo
+        self.assertEqual(entries[0].publicKeyId.truncatedEid, eid[:10])
+
+    @unittest.skipUnless(service.PROVIDER == "google", "Google only")
+    def test_issuance(self):
+        from NovaApi.ListDevices import nbe_list_devices
+        from ProtoDecoders.DeviceUpdate_pb2 import DevicesList
+        from SpotApi.CreateBleDevice import create_ble_device as create
+        from SpotApi.CreateBleDevice.config import mcu_fast_pair_model_id
+        from NovaApi.ExecuteAction.LocateTracker import decrypt_locations as decrypt
+        from FMDNCrypto.eid_generator import generate_eid
+
+        devices = DevicesList()
+        tracker = devices.deviceMetadata.add()
+        tracker.identifierInformation.canonicIds.canonicId.add().id = "board"
+        tracker.userDefinedDeviceName = "demo"
+        tracker.information.deviceRegistration.fastPairModelId = mcu_fast_pair_model_id
+        empty = DevicesList().SerializeToString().hex()
+        full = devices.SerializeToString().hex()
+        identity = bytes(range(32))
+        expected = {"google_id": "board", "eid": generate_eid(identity, 0).hex()}
+        with (
+            patch.object(
+                nbe_list_devices,
+                "request_device_list",
+                side_effect=[empty, full, full, full],
+            ),
+            patch.object(
+                create, "register_esp32", return_value=bytes.fromhex(expected["eid"])
+            ) as register,
+            patch.object(decrypt, "retrieve_identity_key", return_value=identity),
+        ):
+            self.assertEqual(
+                worker.issue_google({"action": "create", "name": "demo"}), expected
+            )
+            self.assertEqual(
+                worker.issue_google({"action": "existing", "id": "board"}), expected
+            )
+            with self.assertRaises(ValueError):
+                worker.issue_google({"action": "create", "name": "demo"})
+            register.assert_called_once_with(name="demo")
+
+    @unittest.skipUnless(service.PROVIDER == "google", "Google only")
     def test_refresh_scope(self):
         from ProtoDecoders.DeviceUpdate_pb2 import DevicesList
         from NovaApi.ListDevices import nbe_list_devices

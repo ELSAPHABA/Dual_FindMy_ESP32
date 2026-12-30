@@ -40,6 +40,13 @@ def prepare(name, repo, sha):
         if not git("diff", "--name-only"):
             git("apply", str(runtime))
         git("apply", "--reverse", "--check", str(runtime))
+    if name == "google":
+        issue = ROOT / "google-issue.patch"
+        if not git(
+            "diff", "--name-only", "--", "SpotApi/CreateBleDevice/create_ble_device.py"
+        ):
+            git("apply", str(issue))
+        git("apply", "--reverse", "--check", str(issue))
     print(name, sha)
 
 
