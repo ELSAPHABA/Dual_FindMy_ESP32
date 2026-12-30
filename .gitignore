@@ -18,3 +18,8 @@
 *.bin
 *.pem
 .env*
+/server/forks/apple/
+/server/forks/google/
+/server/tls/
+*FindMy Key*.txt
+google_secrets.json

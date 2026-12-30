@@ -1,0 +1,36 @@
+diff --git a/.dockerignore b/.dockerignore
+index 970cbe4..168302b 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -1,12 +1,5 @@
+-**
+-!.dockerignore
++*
++!LICENSE
+ !endpoint/
+-!endpoint/**
+-endpoint/data/*
+-!endpoint/data/config.ini
+-endpoint/data/CoreADI.x86_64
+-endpoint/data/auth*.json
+-endpoint/data/macos-adi*/
+-endpoint/data/*-session.json
+-endpoint/data/*.pem
+-endpoint/data/*.key
++endpoint/data/
++endpoint/anisette-data/
+diff --git a/Dockerfile.phase1 b/Dockerfile.phase1
+new file mode 100644
+index 0000000..b943ede
+--- /dev/null
++++ b/Dockerfile.phase1
+@@ -0,0 +1,9 @@
++FROM python:3.12-slim
++WORKDIR /app
++ENV PYTHONDONTWRITEBYTECODE=1
++COPY LICENSE ./
++COPY endpoint/ endpoint/
++RUN pip install --no-cache-dir -r endpoint/requirements.txt
++ENV PYTHONPATH=/app
++WORKDIR /app/endpoint
++CMD ["python", "-c", "import mh_endpoint, findmy; print('Apple endpoint imports OK')"]

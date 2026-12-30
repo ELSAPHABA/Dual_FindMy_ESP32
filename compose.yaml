@@ -1,0 +1,60 @@
+services:
+  findmy-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: findmy
+      POSTGRES_USER: findmy
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      - database:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "findmy", "-d", "findmy"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  findmy-api:
+    build: ./server/api
+    depends_on:
+      findmy-db:
+        condition: service_healthy
+    networks: [default, database]
+    ports:
+      - "${FINDMY_BIND:-127.0.0.1}:${FINDMY_PORT:-18443}:8443"
+    secrets: [db_password, tls_cert, tls_key]
+    healthcheck:
+      test: ["CMD", "python", "health.py"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+  findmy-apple:
+    profiles: [verify]
+    build:
+      context: ./server/forks/apple
+      dockerfile: Dockerfile.phase1
+    network_mode: none
+    volumes:
+      - apple_auth:/app/endpoint/data
+  findmy-google:
+    profiles: [verify]
+    build:
+      context: ./server/forks/google
+      dockerfile: Dockerfile.phase1
+    network_mode: none
+    volumes:
+      - google_auth:/data
+networks:
+  database:
+    internal: true
+volumes:
+  database:
+  apple_auth:
+  google_auth:
+secrets:
+  db_password:
+    file: ./server/tls/db_password
+  tls_cert:
+    file: ./server/tls/cert.pem
+  tls_key:
+    file: ./server/tls/key.pem

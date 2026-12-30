@@ -1,0 +1,473 @@
+diff --git a/.dockerignore b/.dockerignore
+new file mode 100644
+index 0000000..de6ebbf
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,4 @@
++*
++!LICENSE
++!**/*.py
++!requirements.txt
+diff --git a/Auth/fcm_receiver.py b/Auth/fcm_receiver.py
+index c3259ee..a585de9 100644
+--- a/Auth/fcm_receiver.py
++++ b/Auth/fcm_receiver.py
+@@ -45,6 +45,7 @@ class FcmReceiver:
+ 
+         self.credentials = get_cached_value('fcm_credentials')
+         self.location_update_callbacks = []
++        self._callbacks_lock = threading.Lock()
+         self.pc = FcmPushClient(self._on_notification, fcm_config, self.credentials, self._on_credentials_updated)
+ 
+ 
+@@ -53,11 +54,16 @@ class FcmReceiver:
+         if not self._listening:
+             self._start_listener_in_background()
+ 
+-        self.location_update_callbacks.append(callback)
++        with self._callbacks_lock:
++            self.location_update_callbacks.append(callback)
+ 
+         return self.credentials['fcm']['registration']['token']
+ 
+ 
++    def unregister_callback(self, callback):
++        with self._callbacks_lock:
++            self.location_update_callbacks.remove(callback)
++
+     def stop_listening(self):
+         if self._loop and self._loop.is_running():
+             asyncio.run_coroutine_threadsafe(self.pc.stop(), self._loop)
+@@ -87,8 +93,13 @@ class FcmReceiver:
+             # Convert to hex string
+             hex_string = binascii.hexlify(decoded_bytes).decode('utf-8')
+ 
+-            for callback in self.location_update_callbacks:
+-                callback(hex_string)
++            with self._callbacks_lock:
++                callbacks = tuple(self.location_update_callbacks)
++            for callback in callbacks:
++                try:
++                    callback(hex_string)
++                except Exception:
++                    print("[FCMReceiver] Ignoring invalid update.")
+         else:
+             print("[FCMReceiver] Payload not found in the notification.")
+ 
+diff --git a/Auth/firebase_messaging/fcmpushclient.py b/Auth/firebase_messaging/fcmpushclient.py
+index 3d4b7fc..79f23bd 100644
+--- a/Auth/firebase_messaging/fcmpushclient.py
++++ b/Auth/firebase_messaging/fcmpushclient.py
+@@ -35,18 +35,17 @@ import ssl
+ import struct
+ import time
+ import traceback
+-from base64 import urlsafe_b64decode
+-from contextlib import suppress as contextlib_suppress
++from base64 import b64decode, urlsafe_b64decode
+ from dataclasses import dataclass
+ from enum import Enum
+-from typing import TYPE_CHECKING, Any, Callable
++from typing import Any, Callable
+ 
+ from aiohttp import ClientSession
+ from cryptography.hazmat.backends import default_backend
+ from cryptography.hazmat.primitives.serialization import load_der_private_key
+ from google.protobuf.json_format import MessageToJson
+ from google.protobuf.message import Message
+-from http_ece import decrypt as http_decrypt  # type: ignore[import-untyped]
++from http_ece import ECEException, decrypt as http_decrypt  # type: ignore[import-untyped]
+ 
+ from .const import (
+     MCS_HOST,
+@@ -93,6 +92,24 @@ MCS_MESSAGE_TAG = {
+ }
+ 
+ 
++def _decode_header_param(header: str, name: str) -> bytes:
++    """Read one named Web Push parameter, allowing unpadded base64url."""
++    values = []
++    for part in header.replace(",", ";").split(";"):
++        key, sep, value = part.partition("=")
++        if sep and key.strip().lower() == name:
++            value = value.strip()
++            if value.startswith('"') and value.endswith('"'):
++                value = value[1:-1]
++            values.append(value)
++    if len(values) != 1 or not values[0]:
++        raise ValueError(f"Expected one {name} parameter")
++    encoded = values[0].encode("ascii")
++    return b64decode(
++        encoded + b"=" * (-len(encoded) % 4), altchars=b"-_", validate=True
++    )
++
++
+ class ErrorType(Enum):
+     CONNECTION = 1
+     READ = 2
+@@ -398,12 +415,10 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
+     @staticmethod
+     def _decrypt_raw_data(
+         credentials: dict[str, dict[str, str]],
+-        crypto_key_str: str,
+-        salt_str: str,
++        crypto_key: bytes,
++        salt: bytes,
+         raw_data: bytes,
+     ) -> bytes:
+-        crypto_key = urlsafe_b64decode(crypto_key_str.encode("ascii"))
+-        salt = urlsafe_b64decode(salt_str.encode("ascii"))
+         der_data_str = credentials["keys"]["private"]
+         der_data = urlsafe_b64decode(der_data_str.encode("ascii") + b"========")
+         secret_str = credentials["keys"]["secret"]
+@@ -421,17 +436,6 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
+         )
+         return decrypted
+ 
+-    def _app_data_by_key(
+-        self, p: DataMessageStanza, key: str, do_not_raise: bool = False
+-    ) -> str:
+-        for x in p.app_data:
+-            if x.key == key:
+-                return x.value
+-
+-        if do_not_raise:
+-            return ""
+-        raise RuntimeError(f"couldn't find in app_data {key}")
+-
+     def _handle_data_message(
+         self,
+         msg: DataMessageStanza,
+@@ -443,17 +447,13 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
+             msg.status,
+         )
+ 
+-        if (
+-            self._app_data_by_key(msg, "message_type", do_not_raise=True)
+-            == "deleted_messages"
+-        ):
+-            # The deleted_messages message does not contain data.
++        headers = {item.key.lower(): item.value for item in msg.app_data}
++        if headers.get("message_type") == "deleted_messages" or not self.credentials:
++            return
++        subtype = headers.get("subtype")
++        if not subtype:
++            self._log_warn_with_limit("Skipping FCM notification without subtype")
+             return
+-        crypto_key = self._app_data_by_key(msg, "crypto-key")[3:]  # strip dh=
+-        salt = self._app_data_by_key(msg, "encryption")[5:]  # strip salt=
+-        subtype = self._app_data_by_key(msg, "subtype")
+-        if TYPE_CHECKING:
+-            assert self.credentials
+         if subtype != self.credentials["gcm"]["app_id"]:
+             self._log_warn_with_limit(
+                 "Subtype %s in data message does not match"
+@@ -461,18 +461,25 @@ class FcmPushClient:  # pylint:disable=too-many-instance-attributes
+                 subtype,
+                 self.credentials["gcm"]["app_id"],
+             )
+-        if not self.credentials:
++        stage = "headers"
++        try:
++            crypto_key = _decode_header_param(headers.get("crypto-key", ""), "dh")
++            salt = _decode_header_param(headers.get("encryption", ""), "salt")
++            stage = "decryption"
++            decrypted = self._decrypt_raw_data(
++                self.credentials, crypto_key, salt, msg.raw_data
++            )
++            stage = "JSON"
++            ret_val = json.loads(decrypted.decode("utf-8"))
++            if not isinstance(ret_val, dict):
++                raise ValueError("Expected a notification object")
++        except (ValueError, ECEException, struct.error) as exc:
++            self._log_warn_with_limit(
++                "Skipping invalid FCM notification at %s (%s)",
++                stage,
++                type(exc).__name__,
++            )
+             return
+-        decrypted = self._decrypt_raw_data(
+-            self.credentials, crypto_key, salt, msg.raw_data
+-        )
+-        with contextlib_suppress(json.JSONDecodeError, ValueError):
+-            decrypted_json = json.loads(decrypted.decode("utf-8"))
+-
+-        ret_val = decrypted_json if decrypted_json else decrypted
+-        self._log_verbose(
+-            "Decrypted data for message %s is: %s", msg.persistent_id, ret_val
+-        )
+         try:
+             self.callback(ret_val, msg.persistent_id, self.callback_context)
+             self._reset_error_count(ErrorType.NOTIFY)
+diff --git a/Dockerfile.phase1 b/Dockerfile.phase1
+new file mode 100644
+index 0000000..fecc8f1
+--- /dev/null
++++ b/Dockerfile.phase1
+@@ -0,0 +1,7 @@
++FROM python:3.12-slim
++WORKDIR /app
++ENV PYTHONDONTWRITEBYTECODE=1
++COPY requirements.txt .
++RUN pip install --no-cache-dir -r requirements.txt "setuptools<81"
++COPY . .
++CMD ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]
+diff --git a/NovaApi/ExecuteAction/LocateTracker/location_request.py b/NovaApi/ExecuteAction/LocateTracker/location_request.py
+index 3cd750a..e7233ea 100644
+--- a/NovaApi/ExecuteAction/LocateTracker/location_request.py
++++ b/NovaApi/ExecuteAction/LocateTracker/location_request.py
+@@ -3,8 +3,7 @@
+ #  Copyright © 2024 Leon Böttger. All rights reserved.
+ #
+ 
+-import asyncio
+-import time
++from threading import Event
+ 
+ from Auth.fcm_receiver import FcmReceiver
+ from NovaApi.ExecuteAction.LocateTracker.decrypt_locations import decrypt_location_response_locations
+@@ -20,20 +19,17 @@ def create_location_request(canonic_device_id, fcm_registration_id, request_uuid
+ 
+     action_request = create_action_request(canonic_device_id, fcm_registration_id, request_uuid=request_uuid)
+ 
+-    # Random values, can be arbitrary
+-    action_request.action.locateTracker.lastHighTrafficEnablingTime.seconds = 1732120060
+-    action_request.action.locateTracker.contributorType = DeviceUpdate_pb2.SpotContributorType.FMDN_ALL_LOCATIONS
++    # Match Find Hub web's locate request while keeping the target scope unchanged.
++    action_request.requestMetadata.type = DeviceUpdate_pb2.DeviceType.ANDROID_DEVICE
++    action_request.action.locateTracker.SetInParent()
++    return serialize_action_request(action_request)
+ 
+-    # Convert to hex string
+-    hex_payload = serialize_action_request(action_request)
+ 
+-    return hex_payload
+-
+-
+-def get_location_data_for_device(canonic_device_id, name):
++def get_location_data_for_device(canonic_device_id, name, timeout=30):
+ 
+     print(f"[LocationRequest] Requesting location data for {name}...")
+ 
++    ready = Event()
+     result = None
+     request_uuid = generate_random_uuid()
+ 
+@@ -43,18 +39,21 @@ def get_location_data_for_device(canonic_device_id, name):
+ 
+         if device_update.fcmMetadata.requestUuid == request_uuid:
+             print("[LocationRequest] Location request successful. Decrypting locations...")
+-            result = parse_device_update_protobuf(response)
+-            #print_device_update_protobuf(response)
+-
+-    fcm_token = FcmReceiver().register_for_location_updates(handle_location_response)
+-
+-    hex_payload = create_location_request(canonic_device_id, fcm_token, request_uuid)
+-    nova_request(NOVA_ACTION_API_SCOPE, hex_payload)
+-
+-    while result is None:
+-        time.sleep(0.1)
++            result = device_update
++            ready.set()
++
++    receiver = FcmReceiver()
++    fcm_token = receiver.register_for_location_updates(handle_location_response)
++    try:
++        hex_payload = create_location_request(canonic_device_id, fcm_token, request_uuid)
++        if nova_request(NOVA_ACTION_API_SCOPE, hex_payload) is None:
++            raise RuntimeError("Location request rejected")
++        if not ready.wait(timeout):
++            raise TimeoutError("Location notification timed out")
++        return decrypt_location_response_locations(result)
++    finally:
++        receiver.unregister_callback(handle_location_response)
+ 
+-    decrypt_location_response_locations(result)
+ 
+ if __name__ == '__main__':
+-    get_location_data_for_device(get_example_data("sample_canonic_device_id"), "Test")
+\ No newline at end of file
++    get_location_data_for_device(get_example_data("sample_canonic_device_id"), "Test")
+diff --git a/NovaApi/nova_request.py b/NovaApi/nova_request.py
+index 8516f0c..6db6f92 100644
+--- a/NovaApi/nova_request.py
++++ b/NovaApi/nova_request.py
+@@ -26,7 +26,7 @@ def nova_request(api_scope, hex_payload):
+ 
+     payload = binascii.unhexlify(hex_payload)
+ 
+-    response = requests.post(url, headers=headers, data=payload)
++    response = requests.post(url, headers=headers, data=payload, timeout=30)
+ 
+     if response.status_code == 200:
+         return response.content.hex()
+diff --git a/tests/test_fcm_messages.py b/tests/test_fcm_messages.py
+new file mode 100644
+index 0000000..cc6c9bf
+--- /dev/null
++++ b/tests/test_fcm_messages.py
+@@ -0,0 +1,110 @@
++import unittest
++from base64 import urlsafe_b64encode
++from unittest.mock import AsyncMock, Mock
++
++import http_ece
++from cryptography.hazmat.primitives.asymmetric import ec
++from cryptography.hazmat.primitives.serialization import (
++    Encoding,
++    NoEncryption,
++    PrivateFormat,
++    PublicFormat,
++)
++
++from Auth.firebase_messaging.fcmpushclient import (
++    DataMessageStanza,
++    FcmPushClient,
++    FcmRegisterConfig,
++)
++
++
++def b64(data):
++    return urlsafe_b64encode(data).decode("ascii")
++
++
++def public_key(key):
++    return key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
++
++
++class FcmMessageTests(unittest.IsolatedAsyncioTestCase):
++    def setUp(self):
++        receiver = ec.generate_private_key(ec.SECP256R1())
++        sender = ec.generate_private_key(ec.SECP256R1())
++        secret, salt = bytes(range(16)), bytes(range(16, 32))
++        private = receiver.private_bytes(
++            Encoding.DER, PrivateFormat.PKCS8, NoEncryption()
++        )
++        self.callback = Mock()
++        self.client = FcmPushClient(
++            self.callback,
++            FcmRegisterConfig("test", "test", "test", "test"),
++            {
++                "gcm": {"app_id": "test"},
++                "keys": {"private": b64(private), "secret": b64(secret)},
++            },
++        )
++        self.client._send_selective_ack = AsyncMock()
++        self.dh, self.salt = b64(public_key(sender)), b64(salt)
++        self.body = http_ece.encrypt(
++            b'{"ok":true}',
++            salt=salt,
++            private_key=sender,
++            dh=public_key(receiver),
++            auth_secret=secret,
++            version="aesgcm",
++        )
++
++    def message(self, key, encryption):
++        msg = DataMessageStanza(persistent_id="test-id", raw_data=self.body)
++        msg.app_data.add(key="subtype", value="test")
++        msg.app_data.add(key="crypto-key", value=key)
++        msg.app_data.add(key="encryption", value=encryption)
++        return msg
++
++    async def test_padded_and_unpadded_headers(self):
++        for padded in (True, False):
++            with self.subTest(padded=padded):
++                dh, salt = self.dh, self.salt
++                if not padded:
++                    dh, salt = dh.rstrip("="), salt.rstrip("=")
++                await self.client._handle_message(
++                    self.message("dh=" + dh, "salt=" + salt)
++                )
++                self.callback.assert_called_once_with({"ok": True}, "test-id", None)
++                self.callback.reset_mock()
++
++    async def test_invalid_json_is_skipped(self):
++        self.client._decrypt_raw_data = Mock(return_value=b"not json")
++        with self.assertLogs(
++            "Auth.firebase_messaging.fcmpushclient", level="WARNING"
++        ) as logs:
++            await self.client._handle_message(
++                self.message("dh=" + self.dh, "salt=" + self.salt)
++            )
++        self.assertIn("JSON", logs.output[0])
++        self.callback.assert_not_called()
++
++    async def test_bad_messages_do_not_stop_next_notification(self):
++        good = self.message(
++            'keyid=test; dh="' + self.dh.rstrip("=") + '", p256ecdsa=other',
++            "rs=4096; salt=" + self.salt.rstrip("="),
++        )
++        damaged = self.message("dh=" + self.dh, "salt=" + self.salt)
++        damaged.raw_data = bytes(len(self.body))
++        bad = [
++            self.message("dh=!", "salt=" + self.salt),
++            self.message("dh=" + self.dh, "rs=4096"),
++            self.message("dh=test; dh=" + self.dh, "salt=" + self.salt),
++            damaged,
++        ]
++        with self.assertLogs(
++            "Auth.firebase_messaging.fcmpushclient", level="WARNING"
++        ) as logs:
++            for msg in bad:
++                await self.client._handle_message(msg)
++        self.assertNotIn(self.dh, str(logs.output))
++        self.assertNotIn(self.salt, str(logs.output))
++        self.callback.assert_not_called()
++        await self.client._handle_message(good)
++        self.callback.assert_called_once_with({"ok": True}, "test-id", None)
++        self.assertEqual(self.client._send_selective_ack.await_count, len(bad) + 1)
+diff --git a/tests/test_location_request.py b/tests/test_location_request.py
+new file mode 100644
+index 0000000..313bb50
+--- /dev/null
++++ b/tests/test_location_request.py
+@@ -0,0 +1,24 @@
++import unittest
++
++from NovaApi.ExecuteAction.LocateTracker.location_request import create_location_request
++from NovaApi.ExecuteAction.PlaySound.sound_request import create_sound_request
++from ProtoDecoders.DeviceUpdate_pb2 import DeviceType, ExecuteActionRequest
++
++
++class LocationRequestTests(unittest.TestCase):
++    def test_locate_preserves_target_and_fcm_routing(self):
++        payload = create_location_request("tracker", "fcm-id", "request-id")
++        request = ExecuteActionRequest.FromString(bytes.fromhex(payload))
++        self.assertEqual(request.scope.type, DeviceType.SPOT_DEVICE)
++        self.assertEqual(request.scope.device.canonicId.id, "tracker")
++        self.assertEqual(request.requestMetadata.type, DeviceType.ANDROID_DEVICE)
++        self.assertEqual(request.requestMetadata.requestUuid, "request-id")
++        self.assertEqual(request.requestMetadata.gcmRegistrationId.id, "fcm-id")
++        self.assertTrue(request.action.HasField("locateTracker"))
++        self.assertEqual(request.action.locateTracker.ByteSize(), 0)
++
++    def test_sound_request_keeps_its_original_type(self):
++        payload = create_sound_request(True, "tracker", "fcm-id")
++        request = ExecuteActionRequest.FromString(bytes.fromhex(payload))
++        self.assertEqual(request.requestMetadata.type, DeviceType.SPOT_DEVICE)
++        self.assertFalse(request.action.HasField("locateTracker"))
+diff --git a/tests/test_wait.py b/tests/test_wait.py
+new file mode 100644
+index 0000000..5b31089
+--- /dev/null
++++ b/tests/test_wait.py
+@@ -0,0 +1,18 @@
++import unittest
++from unittest.mock import patch
++from NovaApi.ExecuteAction.LocateTracker import location_request as locate
++
++
++class WaitTests(unittest.TestCase):
++    @patch.object(locate, "nova_request")
++    @patch.object(locate, "FcmReceiver")
++    def test_cleanup_on_failure(self, receiver, request):
++        client = receiver.return_value
++        client.register_for_location_updates.return_value = "token"
++        for response, failure in [("", TimeoutError), (None, RuntimeError)]:
++            request.return_value = response
++            with self.assertRaises(failure):
++                locate.get_location_data_for_device("test", "test", timeout=0)
++            callback = client.register_for_location_updates.call_args.args[0]
++            client.unregister_callback.assert_called_once_with(callback)
++            client.reset_mock()
