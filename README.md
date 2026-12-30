@@ -1,6 +1,6 @@
 # Dual_FindMy_ESP32
 
-ESP32 한 대에서 Apple OpenHaystack과 Google Find My 광고를 번갈아 송신하고, 하나의 HTTPS 주소로 두 네트워크의 위치 보고를 조회한다. Android Kotlin 앱은 개발 예정이며 현재는 PC 도구와 API를 사용한다.
+ESP32 한 대에서 Apple OpenHaystack과 Google Find My 광고를 번갈아 송신한다. Android Kotlin 앱은 하나의 HTTPS 주소로 두 네트워크를 조회하고, 같은 기기의 최신 보고를 지도에 표시한다.
 
 ## 시작 경로
 
@@ -11,12 +11,12 @@ ESP32 한 대에서 Apple OpenHaystack과 Google Find My 광고를 번갈아 송
 | 기존 보드 상태만 확인 | [PC 설치](#pc-설치) → [자동 검색](#보드-검사와-기록). 키 발급과 플래싱은 생략한다. |
 | 기존 키와 보드를 처음 관리 | [기존 자료 가져오기](#기존-자료와-보드-등록) → [목록과 이력](#로컬-db와-중복-방지) → [서버 동기화](#서버에-등록동기화) |
 | 새 보드 준비 | [펌웨어 설치](#펌웨어-빌드와-설치) → [계정 설정](#외부-계정-설정) → [키 발급](#키-발급) → [기록](#보드-검사와-기록) → [송신 확인](#로컬-제어) |
-| 위치 조회 | [서버 실행](#서버-실행) → [계정 설정](#외부-계정-설정) → [기기 동기화](#서버에-등록동기화) → [조회 예제](#위치-조회-예제) |
+| 위치 조회 | [서버 실행](#서버-실행) → [계정 설정](#외부-계정-설정) → [기기 동기화](#서버에-등록동기화) → [Android 앱](#android-앱) 또는 [PC 조회 예제](#위치-조회-예제) |
 | 장애 대응 | [슬롯 복구](#실패-시-복구) · [기존 형식 이관](#이관과-복구) · [API 상태](#위치-응답과-자동-갱신) · [검증](#검증) |
 
 ## 사용 전 확인
 
-본인 소유 또는 명시적 동의를 받은 시험 보드에만 사용한다. 이 저장소는 BLE 송신 펌웨어, PC 관리 도구와 조회 서버를 제공한다. 실제 계정 등록부터 위치 조회까지의 통합 동작과 원치 않는 추적 방지 기능은 완전히 검증되지 않았다. 고정된 광고 값과 주소로 근거리에서 장치를 식별할 수 있다.
+본인 소유 또는 명시적 동의를 받은 시험 보드에만 사용한다. 이 저장소는 BLE 송신 펌웨어, PC 관리 도구, 조회 서버와 Android 앱을 제공한다. 실제 계정 등록부터 위치 조회까지의 통합 동작과 원치 않는 추적 방지 기능은 완전히 검증되지 않았다. 고정된 광고 값과 주소로 근거리에서 장치를 식별할 수 있다.
 
 - 기존의 raw 데이터 또는 개수 헤더가 있는 파일을 펌웨어에 직접 쓰면 안 된다. DFMK v1만 허용한다. 펌웨어는 누락·손상된 파티션을 지우지 않는다.
 - 초기 NVS 설정이 없으면 중지를 유지한다. 두 파티션이 비었으면 UNCONFIGURED다. 명시적으로 resume이 성공하면 중지 플래그가 해제되며 이후 부팅 때 자동 시작할 수 있다.
@@ -272,6 +272,55 @@ python manage_devices.py sync tracker01 --url https://findmy.example.org --user 
 | `GET /api/v1/devices/{id}/locations` | 소유권과 운영자 권한을 확인하고 DB에 연결된 서비스만 병렬 조회한다. |
 
 `apple_id`는 Apple 조회 ID, `google_id`는 Google 등록 ID다. 기기 이름과 최소 한 가지 ID가 필요하다. 계정 인증 파일과 개인키를 보내지 않는다. 세션 오류는 401, 타인 소유 또는 없는 기기는 404, 소유자별 동일 서비스 ID 중복은 409, 잘못된 입력은 422로 처리한다.
+
+## Android 앱
+
+[android/](android/)를 Android Studio에서 열거나 저장소 루트에서 PowerShell로 빌드한다. Android 8.0(API 26) 이상, JDK 17 또는 21, Android SDK Platform 35와 Platform Tools가 필요하다. 첫 빌드에는 Gradle과 의존성을 다운로드할 인터넷 연결이 필요하다.
+
+```powershell
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$adb = "$env:ANDROID_HOME\platform-tools\adb.exe"
+.\android\gradlew.bat -p android :app:testDebugUnitTest :app:assembleDebug
+& $adb devices
+& $adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+USB 디버깅을 허용한 휴대전화 또는 에뮬레이터에서 실행한다. 여러 대가 보이면 각 `adb` 명령에 `-s 일련번호`를 붙여 대상을 지정한다. 디버그 APK는 개발 시험용이다.
+
+### PC에서 실행한 서버에 연결
+
+[서버 실행](#서버-실행) 절차로 만든 로컬 서버에 USB로 연결할 때 다음 명령을 실행한다. `adb reverse`는 휴대전화의 18443 포트를 PC의 18443 포트로 연결한다. USB를 다시 연결하거나 재부팅했을 때는 다시 설정한다.
+
+```powershell
+& $adb reverse tcp:18443 tcp:18443
+& $adb push server/tls/cert.pem /sdcard/Download/dual-findmy-cert.pem
+```
+
+1. 앱에서 `https://127.0.0.1:18443`과 서버 자체 계정(기본 `operator`)을 입력한다. Apple이나 Google 계정 비밀번호를 입력하지 않는다.
+2. **인증서 선택**에서 신뢰하는 PC에서 복사한 공개 인증서 `dual-findmy-cert.pem`을 선택하고 로그인한다. `key.pem`, `db_password`와 외부 계정 인증 파일은 휴대전화에 복사하지 않는다.
+3. 원격 서버에는 인증서와 호스트명이 일치하는 `https://호스트명[:포트]`만 입력한다. `/api/v1` 경로는 앱이 붙인다. 시스템이 신뢰하는 인증서는 **선택 해제** 상태로 사용한다. 주소를 수정하면 선택한 인증서가 해제된다.
+4. 로그인에 성공하면 주소, 아이디와 선택한 공개 인증서가 저장된다. 비밀번호와 세션 토큰은 디스크에 저장하지 않는다. 로그아웃, 프로세스 종료 또는 세션 만료 후에는 다시 로그인한다. 로컬 시험이 끝나면 `& $adb reverse --remove tcp:18443`으로 연결을 해제한다.
+
+### 기기 등록과 조회
+
+- PC에서 이미 동기화했다면 목록에서 기기 이름을 눌러 선택한다. 처음 등록할 때는 **device.json 가져오기**로 PC의 등록 파일을 열고 이름과 두 조회 ID를 확인한 뒤 **저장**한다. **직접 등록**에서는 Apple 조회 ID와 Google 등록 ID 중 하나 이상을 입력한다. Google 등록 ID는 광고용 EID와 구분한다.
+- Apple을 연결한 경우 **Apple 개인키 가져오기**로 해당 기기의 `private/board01_devices.json`을 선택한다. Android 파일 선택기로 접근할 수 있는 보호된 저장소를 사용한다. 앱은 조회 ID가 일치하는 키만 Android Keystore로 암호화해 서버 주소·아이디·Apple 조회 ID별로 저장한다. 가져오기 파일은 최대 64 KiB다. 원본은 안전하게 백업하고 전송용 사본은 지운다.
+- 로그인 시 첫 기기를 조회한다. 기기 선택 또는 **새로고침**으로 다시 조회한다. 각 네트워크의 가장 최근 유효한 좌표와 휴대전화 시간대 기준 보고 시각이 표시된다. **최신 보고**가 기본 선택이며 다른 카드를 누르면 지도 중심이 이동한다. 한쪽에 보고가 없거나 재인증·시간 초과·복호화 오류가 있어도 다른 쪽의 결과를 볼 수 있다.
+- **이번 로그인 동안 지도 보기**를 누르면 OpenStreetMap에 표시 영역의 타일을 요청한다. 이때 타일 서버에 표시 지역과 IP 주소가 전달되고 타일은 앱 캐시에 남을 수 있다. 지도를 열지 않아도 좌표와 시각은 확인할 수 있다. 앱은 휴대전화 위치 권한을 요청하지 않는다.
+- **편집**에서 이름과 조회 ID를 수정하거나 **기기 등록 해제**로 서버에서 삭제한다. ESP32 송신, 외부 계정 등록, 앱의 기존 개인키는 유지된다. 키도 지우려면 조회 ID 변경이나 등록 해제 **전**에 **키 삭제**를 누른다. 앱 데이터 삭제 시 저장한 모든 키를 다시 가져와야 한다.
+
+### Android 자동 시험
+
+전용 시험 에뮬레이터만 연결한 뒤 `.\android\gradlew.bat -p android :app:connectedDebugAndroidTest`로 HTTPS, Keystore와 화면 전환을 시험한다. 시험은 앱의 서버 설정을 변경하므로 사용 중인 휴대전화에서는 실행하지 않는다. 합성 보고와 에뮬레이터 내부의 임시 HTTPS 서버를 사용한다. 지도 타일 요청을 차단하려면 시험 전 에뮬레이터의 Wi-Fi와 모바일 데이터를 끈다.
+
+Windows에서 Gradle의 UTP gRPC 수집기가 시작되지 않으면 위에서 지정한 `$adb`로 동일한 시험을 직접 실행한다. 성공하면 `OK (1 test)`가 표시된다.
+
+```powershell
+.\android\gradlew.bat -p android :app:assembleDebug :app:assembleDebugAndroidTest
+& $adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+& $adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+& $adb shell am instrument -w dev.elsaphaba.dual.test/androidx.test.runner.AndroidJUnitRunner
+```
 
 ## 위치 조회 예제
 

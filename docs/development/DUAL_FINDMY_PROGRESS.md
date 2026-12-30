@@ -1,13 +1,13 @@
 # Dual FindMy 구현 진행 기록
 
-[기능명세서 v1.3](../Functional_Specification_202612.md) 기준 · 최초 기록 2026-12-30 · 펌웨어 기준 커밋 `1d994ea`
+[기능명세서 v1.4](../Functional_Specification_202612.md) 기준 · 최초 기록 2026-12-30 · 펌웨어 기준 커밋 `1d994ea`
 
 | 단계 | 요구사항 | 구현 상태 | 다음 작업 |
 | --- | --- | --- | --- |
 | Phase 1 · 포크 및 서버 기반 | F02~F04, F08 | 로컬 구현·검증 완료 | Phase 2에서 실제 인증과 위치 조회 연동 |
 | Phase 2 · 서비스 연동 | F02, F05, F08 | 구현·격리 시험 통과 | 실제 계정 인증, FCM 및 EID 갱신 검증 |
 | Phase 3 · PC 도구 | F06, F07 | 3.1~3.5 구현, 실기기 검색·가져오기 및 격리 서버 동기화 통과 | 다중 보드 실측, 다른 키 기록과 실계정 시험 |
-| Phase 4 · Android 통합 조회 | F01~F04 | 설계 초안 | API 응답 예제와 앱 복호화 시험 자료 준비 |
+| Phase 4 · Android 통합 조회 | F01~F04 | 구현 완료, 단위 시험 4건·에뮬레이터 1건 통과 | Phase 5에서 실제 보고와 대조 |
 | Phase 5 · 인수 시험 | F01~F08 | 미착수 | 격리된 신규 설치 환경에서 전체 절차 재현 |
 
 체크한 항목은 해당 범위에서만 확인한 결과다. 선행 시험은 기존 도구나 수동 작업의 근거로 사용한다. 새 구현의 완료 여부는 명세서 §4의 조건으로 판정한다.
@@ -122,11 +122,27 @@
 ### 2026-12-30 · 앱 범위 확정
 
 - [x] Android 전용 Kotlin 앱 하나에서 OpenHaystack과 Google Find My를 함께 조회하도록 명세에 반영했다.
-- [ ] 단일 URL 설정, 로그인, 세션 만료 처리와 등록 기기 관리 화면을 구현한다.
-- [ ] Apple 개인키 가져오기와 로컬 복호화를 합성 보고서로 검증한다. 키가 없을 때도 Google 결과를 표시한다.
-- [ ] 두 결과를 동일 기기에 연결하고 지도에 출처·보고 시각을 표시한다. 응답 순서 역전, 빈 결과, 시간 초과, 재인증 필요를 각각 시험한다.
+- [x] 단일 URL 설정, 로그인, 세션 만료 처리와 등록 기기 관리 화면을 구현한다.
+- [x] Apple 개인키 가져오기와 로컬 복호화를 합성 보고서로 검증한다. 키가 없을 때도 Google 결과를 표시한다.
+- [x] 두 결과를 동일 기기에 연결하고 지도와 카드에 출처·보고 시각을 표시한다. 응답 순서 역전, 빈 결과, 시간 초과, 재인증 필요를 각각 시험한다.
 
-**검증 대기** Phase 2의 조회 응답과 Phase 3의 내보내기 파일을 Android 기기에서 대조해야 한다.
+### 2026-12-31 · Android 통합 조회 구현과 격리 시험
+
+`Dual_FindMy_ESP32`의 `refactor/dfmk-v1`, 기준 커밋 `3e9409d`에서 진행했다. Windows 10, JDK 21, Gradle 8.14.4, Android SDK 35, 별도 Android 16(API 36, x86_64) 에뮬레이터를 사용했다.
+
+| 요구사항 | 변경 내용과 확인 결과 |
+| --- | --- |
+| F01 | [Kotlin 앱](../../android/app/src/main/java/dev/elsaphaba/dual/)에 Compose로 기기 선택·새로고침과 서비스별 카드를 구현했다. 유효한 보고 시각을 비교해 최신 위치를 먼저 선택한다. 사용자가 동의한 세션에만 OpenStreetMap 지도를 열며 카드를 선택하면 중심 위치를 바꾼다. |
+| F02·F03 | `Client.kt`는 한 HTTPS 주소와 시스템 인증서 또는 가져온 공개 인증서를 사용한다. 토큰은 메모리에 보관한다. `Dashboard.kt`는 만료 응답에서 세션과 위치를 지우고, 각 서비스의 오류와 결과를 구분한다. |
+| F04 | `device.json`과 직접 입력을 지원한다. 생성·수정 시 이름과 조회 ID만 전송한다. `*_devices.json`에서 Apple 조회 ID가 일치하는 키를 골라 Android Keystore로 보호한다. `Reports.kt`가 Apple 보고를 로컬에서 복호화한다. |
+
+- [단위 시험](../../android/app/src/test/java/dev/elsaphaba/dual/ReportsTest.kt) 4건 통과, 실패 0건. 독립적으로 만든 합성 보고 88·89바이트, 다른 ID와 변조된 인증 태그, 개인키 부재, 보고 순서 역전, 미래 시각·범위 밖 좌표 제외, 빈 결과·미연결·재인증·시간 초과, 등록 JSON과 HTTPS 주소 검사를 확인했다.
+- [Android 계측 시험](../../android/app/src/androidTest/java/dev/elsaphaba/dual/DashboardTest.kt) 1건 통과, 실패 0건. 기기 내부 임시 HTTPS 서버에서 로그인, Bearer 인증, 등록·목록·수정·조회·삭제·로그아웃, Keystore 저장·복원·삭제를 검사했다. 로그인 화면을 통해 두 합성 보고를 조회하고 Google 최신 위치에서 Apple 위치로 전환한 뒤 지도 열기와 HTTP 401 처리까지 확인했다.
+- Windows 예약 포트 범위 때문에 기본 ADB 연결이 실패해 시험 AVD에 `-ports 18600,18601`을 지정했다. `connectedDebugAndroidTest`는 UTP gRPC 수집기 시작 단계에서 실패했다. [README의 ADB 실행 절차](../../README.md#android-자동-시험)로 동일한 계측 시험을 실행해 `OK (1 test)`를 확인했다. Gradle Wrapper의 `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest` 빌드가 성공했다. 산출물은 `android/app/build/outputs/apk/debug/app-debug.apk`이며 Git에서 제외한다.
+
+- `:app:lintDebug` 결과 오류 0건, 경고 11건이다. 대상 SDK·빌드 도구·라이브러리 버전 관련 8건, 저장 성공 여부를 확인하는 동기식 `commit()`에 대한 KTX 권고 2건, 이전 Android 백업 규칙 관련 1건이다. 병합한 매니페스트에서 `allowBackup=false`, `fullBackupContent=false`와 Android 12 이상용 `dataExtractionRules`를 확인했다. 지도 터치 처리와 백업 설정 변경 후 전체 시험을 다시 통과했다.
+
+**검증 대기** 외부 네트워크를 끈 에뮬레이터에서 합성 데이터로 시험했다. 실제 지도 타일 수신, 실물 휴대전화의 파일 선택기로 Phase 3 내보내기 가져오기, 운영 계정과 ESP32의 실제 두 보고를 Phase 2 서버를 거쳐 대조하는 절차는 Phase 5에서 확인한다.
 
 ## Phase 5 · 인수 시험
 
