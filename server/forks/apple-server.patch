@@ -1,0 +1,12 @@
+diff --git a/.dockerignore b/.dockerignore
+index 168302b..30e56f4 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -1,5 +1,6 @@
+ *
+ !LICENSE
+ !endpoint/
+-endpoint/data/
++endpoint/data/*
++!endpoint/data/config.ini
+ endpoint/anisette-data/

@@ -1,12 +1,16 @@
+import asyncio
 import getpass
+import logging
+import os
 import hashlib
 import secrets
 import sys
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
+import httpx
 import psycopg
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -18,6 +22,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 hasher = PasswordHasher()
+operator = os.environ.get("FINDMY_OPERATOR", "operator")
 dummy = hasher.hash(secrets.token_hex())
 schema = """
 CREATE TABLE IF NOT EXISTS users (
@@ -38,6 +43,11 @@ CREATE TABLE IF NOT EXISTS devices (
     CHECK (apple_id IS NOT NULL OR google_id IS NOT NULL),
     UNIQUE(owner, apple_id), UNIQUE(owner, google_id)
 );
+CREATE TABLE IF NOT EXISTS eid_refresh (
+    device uuid PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+    google_id text NOT NULL, status text NOT NULL,
+    last_success timestamptz, next_attempt timestamptz NOT NULL
+);
 """
 
 
@@ -56,7 +66,85 @@ def connect():
 async def lifespan(app):
     with connect() as db:
         db.execute(schema)
-    yield
+    scheduler = asyncio.create_task(refresh_loop())
+    try:
+        yield
+    finally:
+        scheduler.cancel()
+        with suppress(asyncio.CancelledError):
+            await scheduler
+
+
+async def query(provider, identifier, action="locate"):
+    if not identifier:
+        return {"status": "not_linked"}
+    try:
+        async with httpx.AsyncClient(
+            trust_env=False, timeout=httpx.Timeout(34, connect=3)
+        ) as client:
+            response = await asyncio.wait_for(
+                client.post(
+                    f"http://findmy-{provider}:8080/{action}",
+                    content=identifier.encode(),
+                ),
+                timeout=35,
+            )
+        response.raise_for_status()
+        result = response.json()
+        if isinstance(result, dict) and isinstance(result.get("status"), str):
+            return result
+    except httpx.ConnectTimeout:
+        return {"status": "unavailable"}
+    except (asyncio.TimeoutError, httpx.TimeoutException):
+        return {"status": "timeout"}
+    except (ValueError, httpx.HTTPError):
+        pass
+    return {"status": "unavailable"}
+
+
+def next_device():
+    with connect() as db:
+        return db.execute(
+            """
+            SELECT d.id, d.google_id FROM devices d
+            LEFT JOIN eid_refresh r ON r.device=d.id AND r.google_id=d.google_id
+            WHERE d.owner=%s AND d.google_id IS NOT NULL
+              AND (r.next_attempt IS NULL OR r.next_attempt<=now())
+            ORDER BY r.next_attempt NULLS FIRST, d.created_at LIMIT 1
+            """,
+            (operator,),
+        ).fetchone()
+
+
+def record_refresh(row, status):
+    delay = {"ok": 86400, "busy": 60}.get(status, 900)
+    with connect() as db:
+        db.execute(
+            """
+            INSERT INTO eid_refresh(device, google_id, status, last_success, next_attempt)
+            SELECT id,google_id,%s,CASE WHEN %s THEN now() END,
+                   now()+make_interval(secs => %s)
+            FROM devices WHERE id=%s AND google_id=%s
+            ON CONFLICT(device) DO UPDATE SET google_id=excluded.google_id,
+                status=excluded.status, next_attempt=excluded.next_attempt,
+                last_success=COALESCE(excluded.last_success,
+                    CASE WHEN eid_refresh.google_id=excluded.google_id THEN eid_refresh.last_success END)
+            """,
+            (status, status == "ok", delay, row["id"], row["google_id"]),
+        )
+
+
+async def refresh_loop():
+    while True:
+        try:
+            row = await asyncio.to_thread(next_device)
+            if row:
+                result = await query("google", row["google_id"], "refresh")
+                await asyncio.to_thread(record_refresh, row, result["status"])
+                continue
+        except psycopg.Error:
+            logging.warning("EID scheduler database error. Retrying in 60 seconds.")
+        await asyncio.sleep(60)
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -244,6 +332,18 @@ def delete(device_id: UUID, user: Session):
                 (device_id, user["owner"]),
             ).fetchone()
         )
+
+
+@api.get("/devices/{device_id}/locations")
+async def locations(device_id: UUID, user: Session):
+    row = await asyncio.to_thread(device, device_id, user)
+    # The two mounted account volumes belong to one operator only.
+    if user["owner"] != operator:
+        raise HTTPException(403, "provider accounts not linked")
+    apple, google = await asyncio.gather(
+        query("apple", row["apple_id"]), query("google", row["google_id"])
+    )
+    return {"device_id": device_id, "apple": apple, "google": google}
 
 
 app.include_router(api)

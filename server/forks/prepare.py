@@ -34,7 +34,12 @@ def prepare(name, repo, sha):
     if patch.exists():
         if not git("status", "--porcelain"):
             git("apply", "--index", str(patch))
-        git("apply", "--reverse", "--check", str(patch))
+        git("apply", "--cached", "--reverse", "--check", str(patch))
+    runtime = ROOT / f"{name}-server.patch"
+    if runtime.exists():
+        if not git("diff", "--name-only"):
+            git("apply", str(runtime))
+        git("apply", "--reverse", "--check", str(runtime))
     print(name, sha)
 
 

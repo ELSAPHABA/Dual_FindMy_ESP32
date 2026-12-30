@@ -1,3 +1,8 @@
+x-provider-health: &provider-health
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+  interval: 10s
+  timeout: 4s
+  retries: 6
 services:
   findmy-db:
     image: postgres:17
@@ -16,10 +21,12 @@ services:
       retries: 20
   findmy-api:
     build: ./server/api
+    environment:
+      FINDMY_OPERATOR: ${FINDMY_OPERATOR:-operator}
     depends_on:
       findmy-db:
         condition: service_healthy
-    networks: [default, database]
+    networks: [default, database, apple, google]
     ports:
       - "${FINDMY_BIND:-127.0.0.1}:${FINDMY_PORT:-18443}:8443"
     secrets: [db_password, tls_cert, tls_key]
@@ -29,22 +36,35 @@ services:
       timeout: 4s
       retries: 10
   findmy-apple:
-    profiles: [verify]
     build:
       context: ./server/forks/apple
-      dockerfile: Dockerfile.phase1
-    network_mode: none
+      dockerfile: ../../providers/apple.Dockerfile
+      additional_contexts:
+        adapter: ./server/providers
+    networks: [apple]
+    init: true
+    healthcheck: *provider-health
+    environment:
+      PROVIDER: apple
     volumes:
       - apple_auth:/app/endpoint/data
   findmy-google:
-    profiles: [verify]
     build:
       context: ./server/forks/google
-      dockerfile: Dockerfile.phase1
-    network_mode: none
+      dockerfile: ../../providers/google.Dockerfile
+      additional_contexts:
+        adapter: ./server/providers
+    networks: [google]
+    init: true
+    healthcheck: *provider-health
+    environment:
+      PROVIDER: google
+      GOOGLE_SECRETS_FILE: /data/google_secrets.json
     volumes:
       - google_auth:/data
 networks:
+  apple:
+  google:
   database:
     internal: true
 volumes:

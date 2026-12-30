@@ -20,7 +20,12 @@ def compose(*args, stdin=None):
             ["docker", "compose", "-p", PROJECT, *args],
             cwd=ROOT,
             input=stdin.encode() if stdin else None,
-            env={**os.environ, "FINDMY_BIND": "127.0.0.1", "FINDMY_PORT": "0"},
+            env={
+                **os.environ,
+                "FINDMY_BIND": "127.0.0.1",
+                "FINDMY_PORT": "0",
+                "FINDMY_OPERATOR": "alice",
+            },
         )
         .decode()
         .strip()
@@ -36,7 +41,7 @@ def api(method, path, expected, token=None, data=None):
         f"https://127.0.0.1:{port}/api/v1/{path}", body, headers, method=method
     )
     try:
-        response = urlopen(req, context=TLS, timeout=8)
+        response = urlopen(req, context=TLS, timeout=42)
     except HTTPError as exc:
         response = exc
     with response:
@@ -73,6 +78,79 @@ def test_stack():
     board = dict(name="board", apple_id="test-apple", google_id="test-google")
     item = api("POST", "devices", 201, a, board)
     path = "devices/" + item["id"]
+    lookup = path + "/locations"
+    api("GET", lookup, 401)
+    api("GET", lookup, 404, b)
+    other = api("POST", "devices", 201, b, board)
+    api("GET", "devices/" + other["id"] + "/locations", 403, b)
+    api("DELETE", "devices/" + other["id"], 204, b)
+    result = api("GET", lookup, 200, a)
+    assert (
+        result["apple"]["status"] == result["google"]["status"] == "missing_credentials"
+    )
+    compose(
+        "exec",
+        "-T",
+        "findmy-google",
+        "python",
+        "-c",
+        "open('/data/google_secrets.json','w').write('{')",
+    )
+    assert api("GET", lookup, 200, a)["google"]["status"] == "invalid_credentials"
+    compose("stop", "findmy-apple")
+    partial = api("GET", lookup, 200, a)
+    assert partial["apple"]["status"] == "unavailable"
+    assert partial["google"]["status"] == "invalid_credentials"
+    compose(
+        "exec",
+        "-T",
+        "findmy-api",
+        "python",
+        "-c",
+        """
+import asyncio, httpx
+from unittest.mock import patch
+from app import locations
+from uuid import uuid4
+async def exercise():
+    both = asyncio.Event()
+    async def post(client, url, content):
+        if 'apple' in url:
+            await asyncio.wait_for(both.wait(), 2)
+            raise httpx.ReadTimeout('simulated timeout')
+        both.set()
+        return httpx.Response(200, request=httpx.Request('POST',url),
+                              json={'status':'ok','reports':[{'timestamp':123}]})
+    with patch('app.device', return_value={'apple_id':'a','google_id':'g'}), patch.object(httpx.AsyncClient,'post',post):
+        result = await locations(uuid4(),{'owner':'alice'})
+        assert result['apple']['status']=='timeout'
+        assert result['google']['reports']==[{'timestamp':123}]
+asyncio.run(exercise())
+""",
+    )
+    compose(
+        "exec",
+        "-T",
+        "findmy-api",
+        "python",
+        "-c",
+        """
+from app import connect, next_device, record_refresh
+with connect() as db:
+    db.execute('DELETE FROM eid_refresh')
+row = next_device()
+assert row['google_id'] == 'test-google'
+record_refresh(row, 'timeout')
+assert next_device() is None
+with connect() as db:
+    db.execute("UPDATE eid_refresh SET next_attempt=now()")
+assert next_device() == row
+record_refresh(row, 'ok')
+assert next_device() is None
+with connect() as db:
+    assert db.execute("SELECT last_success IS NOT NULL AND next_attempt > now()+interval '23 hours' AS ok FROM eid_refresh").fetchone()['ok']
+""",
+    )
     for field in ("apple_id", "google_id"):
         api("POST", "devices", 409, a, {"name": "other", field: board[field]})
     assert api("GET", "devices", 200, b) == []
@@ -84,6 +162,9 @@ def test_stack():
     compose("up", "--force-recreate", "--wait", "-d")
     port = compose("port", "findmy-api", "8443").rsplit(":", 1)[1]
     assert api("GET", path, 200, a) == changed
+    result = api("GET", lookup, 200, a)
+    assert result["apple"]["status"] == "not_linked"
+    assert result["google"]["status"] == "invalid_credentials"
     assert api("GET", "devices", 200, a) == [changed]
     api("DELETE", path, 204, a)
     api("GET", path, 404, a)
@@ -97,13 +178,15 @@ def test_stack():
         "-U",
         "findmy",
         "-c",
-        "UPDATE sessions SET expires=now() WHERE owner='bob'",
+        "UPDATE sessions SET expires=now() WHERE owner='bob'; DELETE FROM attempts",
     )
     api("GET", "devices", 401, b)
-    for _ in range(7):
+    for _ in range(10):
         api("POST", "login", 401, data=bad)
     api("POST", "login", 429, data=bad)
-    print("PASS: HTTPS, login limits, sessions, ownership, CRUD, persistence")
+    print(
+        "PASS: HTTPS, login limits, sessions, ownership, CRUD, persistence, partial results, EID retries"
+    )
 
 
 if __name__ == "__main__":

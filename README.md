@@ -6,7 +6,7 @@ This repository includes an [AGPL-3.0 license](LICENSE). See the [server build n
 
 Android 전용 Kotlin 앱(OpenHaystack·Google Find My 통합 조회), Docker Compose 서버, 키 발급 및 ESP32 플래싱 도구의 개발 계획은 [Dual FindMy 기능명세서](docs/Functional_Specification_202612.md)에 정리했다.
 
-[Phase 1 서버 실행 및 시험](server/README.md) · [개발 진행 기록](docs/development/DUAL_FINDMY_PROGRESS.md)
+[Phase 1~2 서버 실행, 계정 설정 및 시험](server/README.md) · [개발 진행 기록](docs/development/DUAL_FINDMY_PROGRESS.md)
 
 ## Build
 
