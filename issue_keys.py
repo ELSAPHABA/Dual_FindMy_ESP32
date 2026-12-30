@@ -15,6 +15,7 @@ from tools.src.dual_findmy.export import (
     private_directory,
 )
 from tools.src.dual_findmy.formats import convert
+from tools.inventory import Conflict, index_bundle, inventory
 
 ROOT = Path(__file__).resolve().parent
 
@@ -153,6 +154,8 @@ def issue(name, mode, export_private=False, retry=False):
         metadata["google_id"] = identifier
     save(folder / "device.json", json.dumps(metadata, indent=2).encode())
     exclusive(ready, b"")
+    with inventory() as db:
+        index_bundle(db, folder)
     print("READY:", folder)
 
 
@@ -182,7 +185,7 @@ def main():
         parser.error("Apple requires --export-private")
     try:
         issue(args.name, args.mode, args.export_private, args.retry)
-    except IssuanceError as error:
+    except (IssuanceError, Conflict) as error:
         sys.exit(str(error))
     except FileExistsError:
         sys.exit(
