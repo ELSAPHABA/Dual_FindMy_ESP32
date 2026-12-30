@@ -4,6 +4,8 @@ Partly forked from [seemoo-lab/openhaystack](https://github.com/seemoo-lab/openh
 
 License follows `AGPL-3.0 license`, from [seemoo-lab/openhaystack](https://github.com/seemoo-lab/openhaystack), [dchristl/macless-haystack](https://github.com/dchristl/macless-haystack), [leonboe1/GoogleFindMyTools](https://github.com/leonboe1/GoogleFindMyTools).
 
+Android 전용 Kotlin 앱(OpenHaystack·Google Find My 통합 조회), Docker Compose 서버, 키 발급 및 ESP32 플래싱 도구의 개발 계획은 [Dual FindMy 기능명세서](docs/Functional_Specification_202612.md)에 정리했다.
+
 ## Build
 
 Use ESP-IDF v5.5.2 with 4 MiB flash. In an activated shell, run
