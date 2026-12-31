@@ -23,3 +23,5 @@
 /server/tls/
 *FindMy Key*.txt
 google_secrets.json
+/macless-haystach_volume_backup_*/
+/macless-haystach_volume_backup_*.zip
