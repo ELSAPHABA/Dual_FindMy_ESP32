@@ -97,6 +97,23 @@ docker compose down
 
 위 명령은 각각 상태 확인, 로그 확인, Google 서비스 재시작, 전체 중지다. 중지 후 `docker compose up -d --wait`로 다시 실행한다. 코드를 변경했다면 `--build`를 추가한다. 아래 계정 설정 전에는 서비스를 실행해 둔다.
 
+### RPi3 자동 배포
+
+[RPi3.yml](.github/workflows/RPi3.yml)은 `main`에 서버 코드, Compose 설정 또는 워크플로 변경을 푸시하면 실행된다. 서버 Markdown 문서는 제외한다. 기본 브랜치에 워크플로가 등록되면 GitHub Actions의 **Run workflow**로도 실행할 수 있다.
+
+1. RPi3에 위 서버 실행 도구를 설치한다. SSH 사용자가 `python3`로 `cryptography`를 불러오고, sudo 없이 Docker를 실행할 수 있어야 한다. `/home/elsaphaba/HongDev/Dual_FindMy_ESP32`에 저장소를 미리 복제하고 `git fetch origin`이 비대화형으로 되는지 확인한다.
+2. GitHub 저장소의 **Settings → Secrets and variables → Actions**에 `RPI3_SERVER_HOST`(러너에서 접근 가능한 호스트, SSH 22번), `RPI3_SERVER_USER`(SSH 사용자), `RPI3_SSH_PRIVATE_KEY`(해당 사용자의 SSH 개인키 전문)를 등록한다.
+3. 첫 배포가 끝나면 RPi3 저장소 루트에서 아래 명령으로 운영 계정을 만들고 다음 절의 외부 계정 설정을 진행한다. PC의 DB와 인증 자료는 자동 전송되지 않는다. 기본 API는 RPi3 내부의 `https://127.0.0.1:18443`에서만 접근할 수 있다.
+
+```sh
+export COMPOSE_PROJECT_NAME=dual_findmy_esp32
+export COMPOSE_FILE=compose.yaml:server/compose.rpi3.yaml
+docker compose ps
+docker compose exec findmy-api python app.py operator
+```
+
+수동 관리 시 새 셸에서도 두 `export`를 적용한다. 배포는 러너에서 통합 시험을 통과한 커밋을 RPi3에서 체크아웃하고 빌드한 뒤 네 서비스의 상태를 확인한다. [RPi3 설정](server/compose.rpi3.yaml)은 직접 중지한 컨테이너를 제외하고 재부팅 후 서비스를 다시 시작한다. 기존 DB와 인증 볼륨, `server/tls/`는 유지한다. 포크 패치가 바뀌어 준비 단계가 실패하면 해당 `server/forks/apple` 또는 `server/forks/google` 디렉터리를 별도 경로에 보관한 뒤 다시 실행한다.
+
 ## 외부 계정 설정
 
 ### Apple

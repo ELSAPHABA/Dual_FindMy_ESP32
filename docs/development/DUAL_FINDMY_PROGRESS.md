@@ -206,6 +206,12 @@
 - [계측 시험](../../android/app/src/androidTest/java/dev/elsaphaba/dual/DashboardTest.kt)에 합성 기기 2대의 최신 위치 3건, 한 기기의 3일간 Apple 2건·Google 2건, 전체 지도 복귀 후 최신 위치 3건을 대조하는 검사를 추가했다.
 - Gradle 디버그 APK 빌드 및 단위 시험 5건 통과. API 36 격리 에뮬레이터에서 ADB 계측 시험을 라이트·다크 각각 3건 실행해 모두 통과했다. 외부 네트워크를 끄고 합성 보고로 검사했으며 실제 휴대전화의 실계정 기록은 이번 시험에 포함하지 않았다.
 
+### 2027-01-01 · RPi3 배포 자동화
+
+- `refactor/dfmk-v1`의 `7e5f02d` 기준으로 `.github/workflows/RPi3.yml`과 `server/compose.rpi3.yaml`을 추가했다. SSH로 시험한 커밋을 배포하고 DB와 외부 계정 볼륨을 재사용한다. 초기 설정은 README에 기록했다.
+- Windows Docker에서 `actionlint 1.7.7`, `bash -n`, Compose 병합 설정 검사, 배포 설정을 적용한 `python server/verify_phase1.py`가 모두 통과했다. 격리 프로젝트에서 HTTPS, 로그인 제한, 세션, 소유권, CRUD, 재생성 후 데이터 유지, 부분 응답과 EID 재시도를 확인했다.
+- GitHub 호스팅 러너 및 RPi3 실배포는 미실행이다. 최초 배포 시 대상 CPU에서 이미지 빌드와 네 컨테이너의 정상 상태를 확인해야 한다.
+
 ## 후속 기록 방법
 
 작업할 때 해당 Phase 아래에 날짜별 항목을 추가하고 상단 상태와 체크리스트를 함께 갱신한다. 이전 실패 기록은 보존하고 재시험 결과를 새 항목에 남긴다. 구현 변경과 함께 이 파일을 버전 관리한다.
