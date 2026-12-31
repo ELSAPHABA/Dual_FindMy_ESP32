@@ -82,7 +82,7 @@ class Board:
     identity = "board"
 
     def __init__(self):
-        self.data = dict(apple=flash.EMPTY, google=flash.EMPTY)
+        self.data = {"apple": flash.EMPTY, "google": flash.EMPTY}
         self.calls = []
         self.started = True
         self.corrupt = False
@@ -124,7 +124,7 @@ def record(name, n):
 def test_flash_and_restore():
     board = Board()
     initial = flash.inspect(board)
-    both = dict(apple=record("apple", 1), google=record("google", 2))
+    both = {"apple": record("apple", 1), "google": record("google", 2)}
     flash.program(board, initial, both, False)
     assert not board.started
     flash.program(board, flash.inspect(board), {"google": record("google", 3)}, True)

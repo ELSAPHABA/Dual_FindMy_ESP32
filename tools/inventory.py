@@ -1,12 +1,12 @@
 """Local inventory. Raw slots, private keys and account secrets never enter SQLite."""
 
 import base64
-from contextlib import contextmanager
 import hashlib
 import json
 import os
-from pathlib import Path
 import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
 
 from tools.src.dual_findmy.export import check_name, private_directory
 from tools.src.dual_findmy.validation import SIZES, validate

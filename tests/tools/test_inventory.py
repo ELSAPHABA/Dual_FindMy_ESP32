@@ -166,7 +166,7 @@ def test_auto_choice_refuses_ambiguous_ports(monkeypatch):
     from types import ModuleType
 
     ports = ModuleType("serial.tools.list_ports")
-    ports.comports = lambda: []
+    ports.comports = list
     monkeypatch.setitem(sys.modules, "serial.tools.list_ports", ports)
     monkeypatch.setattr(sys, "argv", ["flash_keys.py", "--inspect"])
     monkeypatch.setattr(flash, "scan", lambda *_: [object(), object()])
