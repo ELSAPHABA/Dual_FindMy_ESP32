@@ -81,6 +81,8 @@ def test_stack():
     lookup = path + "/locations"
     api("GET", lookup, 401)
     api("GET", lookup, 404, b)
+    api("GET", lookup + "?days=8", 422, a)
+    api("GET", lookup + "?days=0", 200, a)
     other = api("POST", "devices", 201, b, board)
     api("GET", "devices/" + other["id"] + "/locations", 403, b)
     api("DELETE", "devices/" + other["id"], 204, b)
@@ -125,6 +127,11 @@ async def exercise():
         result = await locations(uuid4(),{'owner':'alice'})
         assert result['apple']['status']=='timeout'
         assert result['google']['reports']==[{'timestamp':123}]
+        latest = await locations(uuid4(), {'owner':'alice'}, days=0)
+        assert latest['google']['reports']==[{'timestamp':123}]
+        recent = await locations(uuid4(), {'owner':'alice'}, days=1)
+        assert recent['google']=={'reports':[], 'status':'no_reports'}
+        assert recent['apple']['status']=='timeout'
 asyncio.run(exercise())
 """,
     )

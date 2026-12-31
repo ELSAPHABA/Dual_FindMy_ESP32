@@ -53,11 +53,20 @@ class ReportsTest {
         assertEquals("no_reports", parseReports(response().put("google", group()), null, now).google.status)
     }
 
-    @Test fun deviceRoundTripAndHttpsOnly() {
+    @Test fun periodBoundariesAndLatestOnly() {
+        val data = response().put("google", group(google(now - 86401), google(now), google(now - 86400)))
+        assertEquals(listOf(now, now - 86400), parseReports(data, null, now, 1).google.history.map { it.time })
+        assertEquals(now, parseReports(data, null, now, 0).google.history.single().time)
+        assertEquals("no_reports", parseReports(data, null, now + 86401, 1).google.status)
+        assertThrows(IllegalArgumentException::class.java) { parseReports(data, null, now, 8) }
+    }
+
+    @Test fun deviceRoundTripAndExplicitSchemes() {
         val device = Device("", "test", id, null)
         assertEquals(device, parseDevice(device.body()))
         assertEquals("https://127.0.0.1:18443", origin("https://127.0.0.1:18443/"))
-        for (url in listOf("http://example.com", "https://a@b", "https://a/path", "https://a?token")) {
+        assertEquals("http://example.com", origin("http://example.com"))
+        for (url in listOf("ftp://example.com", "example.com", "https://a@b", "https://a/path", "https://a?token")) {
             assertThrows(IllegalArgumentException::class.java) { origin(url) }
         }
     }

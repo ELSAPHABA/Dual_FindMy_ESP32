@@ -10,6 +10,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -35,12 +40,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-val Ink = Color(0xff123b46)
-val Mint = Color(0xff00765f)
-val Blue = Color(0xff325ccb)
-val Muted = Color(0xff536777)
-val Paper = Color(0xfff3f6f8)
-val Source.tint get() = if (this == Source.APPLE) Mint else Blue
+val Ink @Composable get() = MaterialTheme.colorScheme.onSurface
+val Mint @Composable get() = MaterialTheme.colorScheme.primary
+val Muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+val Source.tint @Composable get() = if (this == Source.APPLE) Mint else MaterialTheme.colorScheme.tertiary
 val Rounded = RoundedCornerShape(18.dp)
 
 class MainActivity : ComponentActivity() {
@@ -50,21 +53,43 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(
-                primary = Mint, onPrimary = Color.White, background = Paper, surface = Color.White,
-                onSurface = Ink, onBackground = Ink, outline = Color(0xff8296a1)
-            )) {
-                Surface(Modifier.fillMaxSize(), color = Paper) {
-                    Column(Modifier.safeDrawingPadding().imePadding()) {
+            val scheme = if (isSystemInDarkTheme()) darkColorScheme(
+                primary = Color(0xff72dfbe), onPrimary = Color(0xff00382b), tertiary = Color(0xff98baff),
+                surface = Color(0xff16272d), background = Color(0xff0c181c),
+                onBackground = Color(0xffebf5f6), onSurface = Color(0xffebf5f6),
+                onSurfaceVariant = Color(0xffb0c5cb), secondaryContainer = Color(0xff214e48)
+            ) else lightColorScheme(
+                primary = Color(0xff00765f), onPrimary = Color.White, tertiary = Color(0xff325ccb),
+                surface = Color.White, background = Color(0xfff3f6f8), onSurface = Color(0xff123b46),
+                onBackground = Color(0xff123b46), onSurfaceVariant = Color(0xff536777),
+                secondaryContainer = Color(0xffc0f1df), outline = Color(0xff8296a1)
+            )
+            MaterialTheme(colorScheme = scheme) {
+                Scaffold(containerColor = scheme.background, bottomBar = {
+                    if (!model.settings && model.draft == null) NavigationBar(containerColor = scheme.surface) {
+                        NavigationBarItem(!model.deviceTab, { model.deviceTab = false },
+                            icon = { Icon(Icons.Default.LocationOn, null) }, label = { Text("지도") })
+                        NavigationBarItem(model.deviceTab, { model.deviceTab = true },
+                            icon = { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("기기") })
+                    }
+                }) { inset ->
+                    Column(Modifier.padding(inset).consumeWindowInsets(inset).imePadding()) {
                         Header(model)
                         if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (model.error.isNotBlank() && model.draft == null) {
                             Text(model.error, Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
                                 color = MaterialTheme.colorScheme.error)
                         }
-                        if (!model.signedIn) Login(model)
-                        else if (model.draft != null) Editor(model)
-                        else Home(model)
+                        when {
+                            model.settings -> Settings(model)
+                            model.draft != null -> Editor(model)
+                            !model.signedIn -> Page {
+                                Title(if (model.deviceTab) "내 기기" else "내 기기 찾기")
+                                Text("설정에서 조회 서버와 계정을 연결하세요.", color = Muted)
+                                Button(onClick = { model.settings = true }) { Text("연결 설정") }
+                            }
+                            else -> Home(model)
+                        }
                     }
                 }
             }
@@ -82,12 +107,16 @@ fun filePicker(callback: (Uri) -> Unit): () -> Unit {
 private fun Header(vm: Dashboard) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(R.drawable.radar), null,
+        if (vm.settings) IconButton(onClick = { vm.settings = false }) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로")
+        } else Icon(painterResource(R.drawable.radar), null,
             Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)), tint = Color.Unspecified)
         Spacer(Modifier.width(10.dp))
-        Text("Dual FindMy", fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, color = Ink,
+        Text(if (vm.settings) "설정" else "Dual FindMy", fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, color = Ink,
             modifier = Modifier.weight(1f))
-        if (vm.signedIn) TextButton(onClick = vm::logout) { Text("로그아웃") }
+        if (!vm.settings && vm.draft == null) IconButton(onClick = { vm.settings = true }) {
+            Icon(Icons.Default.Settings, "설정")
+        }
     }
 }
 
@@ -103,43 +132,57 @@ private fun Title(text: String) {
 }
 
 @Composable
-private fun Login(vm: Dashboard) {
-    var password by remember { mutableStateOf("") }
+private fun Settings(vm: Dashboard) {
     val pick = filePicker(vm::certificate)
+    var password by remember { mutableStateOf("") }
+    var confirmHttp by remember { mutableStateOf(false) }
+    val http = vm.address.trim().startsWith("http://")
+    val connect = { vm.login(password); password = "" }
+    BackHandler { vm.settings = false }
     Page {
-        Spacer(Modifier.height(18.dp))
-        Title("내 기기 찾기")
-        Text("Apple과 Google의 마지막 위치를 한곳에서 확인하세요.", color = Muted)
-        Surface(shape = Rounded, color = Color.White) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("조회 서버 로그인", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                OutlinedTextField(vm.address, { vm.address = it; vm.cert = null },
-                    label = { Text("서버 주소 · HTTPS") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier.fillMaxWidth(), enabled = !vm.busy)
-                OutlinedTextField(vm.username, { vm.username = it }, label = { Text("아이디") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !vm.busy)
-                OutlinedTextField(password, { password = it }, label = { Text("비밀번호") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !vm.busy,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                Button(onClick = { vm.login(password); password = "" },
-                    enabled = !vm.busy && vm.username.isNotBlank() && password.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(13.dp)) {
-                    Text(if (vm.busy) "연결 중…" else "로그인", fontWeight = FontWeight.Bold)
+        Text("엔드포인트", fontWeight = FontWeight.Bold, color = Mint)
+        if (vm.signedIn) {
+            Text(vm.address)
+            if (http) Text("HTTP · 암호화되지 않은 연결", color = MaterialTheme.colorScheme.error)
+            Text("계정", fontWeight = FontWeight.Bold, color = Mint)
+            Text(vm.username)
+            OutlinedButton(onClick = vm::logout) { Text("로그아웃 및 연결 변경") }
+        } else {
+            OutlinedTextField(vm.address, { vm.address = it; vm.cert = null },
+                label = { Text("서버 주소") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth(), enabled = !vm.busy)
+            if (http) {
+                Text("HTTP는 비밀번호, 세션, 위치 정보를 평문으로 전송합니다.", color = MaterialTheme.colorScheme.error)
+            } else {
+                Text("HTTPS 권장 · 자체 서명 서버는 신뢰하는 PC의 cert.pem을 선택하세요.", color = Muted)
+                vm.cert?.let { Text("SHA-256  " + hash(it).take(16), color = Mint) }
+                Row {
+                    OutlinedButton(onClick = pick, enabled = !vm.busy) { Text("인증서 선택") }
+                    if (vm.cert != null) TextButton(onClick = { vm.cert = null }, enabled = !vm.busy) {
+                        Text("선택 해제")
+                    }
                 }
             }
-        }
-        Text("서버 인증서", fontWeight = FontWeight.Bold)
-        Text("자체 서명 서버는 신뢰하는 PC에서 받은 cert.pem을 선택하세요. 일반 HTTPS 서버는 시스템 인증서를 사용합니다.", color = Muted, fontSize = 14.sp)
-        vm.cert?.let { Text("선택됨 · SHA-256  " + hash(it).take(16), color = Mint) }
-        Row {
-            OutlinedButton(onClick = pick, enabled = !vm.busy) { Text("인증서 선택") }
-            if (vm.cert != null) TextButton(onClick = { vm.cert = null }, enabled = !vm.busy) {
-                Text("선택 해제")
+            HorizontalDivider()
+            Text("계정", fontWeight = FontWeight.Bold, color = Mint)
+            OutlinedTextField(vm.username, { vm.username = it }, label = { Text("아이디") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !vm.busy)
+            OutlinedTextField(password, { password = it }, label = { Text("비밀번호") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !vm.busy,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            Button(onClick = { if (http) confirmHttp = true else connect() },
+                enabled = !vm.busy && vm.username.isNotBlank() && password.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(13.dp)) {
+                Text("로그인", fontWeight = FontWeight.Bold)
             }
         }
+        HorizontalDivider()
+        Preferences(vm)
     }
+    if (confirmHttp) Confirm("HTTP로 연결할까요?", "${vm.address}로 계정과 위치가 암호화 없이 전송됩니다. 신뢰하는 시험망에서만 사용하세요.",
+        { confirmHttp = false }, { confirmHttp = false; connect() })
 }
 
 @Composable
@@ -191,15 +234,18 @@ private fun Home(vm: Dashboard) {
     val selected = vm.selected
     Page {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("내 기기  ${vm.devices.size}", color = Muted, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(if (vm.deviceTab) "내 기기  ${vm.devices.size}" else period(vm.days), color = Muted, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = vm::refresh, enabled = !vm.busy) { Text("새로고침") }
         }
         if (selected == null && !vm.busy) {
             Title("기기를 등록하세요")
             Text("PC에서 만든 device.json을 가져오거나 조회 ID를 직접 입력하세요.", color = Muted)
+            if (!vm.deviceTab) Button(onClick = { vm.deviceTab = true }) { Text("기기 추가") }
         }
-        if (selected != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!vm.deviceTab) {
+            val phone = if (vm.showPhone) phoneLocation() else null
+            if (vm.showPhone && phone == null) Text("휴대전화 위치 확인 중 · 위치 설정과 권한을 확인하세요.", color = Muted)
+            if (selected != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     Text(selected.name + "  ▾", fontSize = 24.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -210,25 +256,60 @@ private fun Home(vm: Dashboard) {
                         }
                     }
                 }
-                OutlinedButton(onClick = { vm.error = ""; vm.draft = selected }, enabled = !vm.busy) { Text("편집") }
             }
-            vm.reports?.let { data ->
-                key(selected.id, data) {
-                    var focused by remember { mutableStateOf(data.fixes.firstOrNull()) }
-                    val fix = focused
-                    if (fix != null) {
-                        MapPanel(data.fixes, fix, vm.maps) { vm.maps = true }
-                    } else {
-                        Text("표시할 위치가 없습니다. 아래에서 연결 상태를 확인하세요.", color = Muted)
-                    }
-                    listOf(data.apple, data.google).forEach {
-                        ReportCard(it, it.fix != null && it.fix == fix, data.fixes.firstOrNull() == it.fix) {
-                            focused = it.fix
+            val data = vm.reports
+            key(selected?.id, data) {
+                var focused by remember { mutableStateOf(data?.fixes?.firstOrNull()) }
+                val fix = focused
+                if (fix != null || phone != null) {
+                    val markers = (data?.fixes.orEmpty() + listOfNotNull(fix)).distinct()
+                    MapPanel(markers, fix, phone, vm.maps) { vm.maps = true }
+                }
+                when {
+                    vm.busy -> Text("서버에서 기기 정보를 확인하고 있습니다…", color = Muted)
+                    data == null && selected != null -> Text("새로고침을 눌러 위치를 조회하세요.", color = Muted)
+                    data != null -> {
+                        if (fix == null) Text("표시할 위치 보고가 없습니다.", color = Muted)
+                        else if (vm.addresses) Address(fix)
+                        for (reading in listOf(data.apple, data.google)) {
+                            ReportCard(reading, reading.fix != null && reading.fix == fix,
+                                data.fixes.firstOrNull() == reading.fix) { focused = reading.fix }
+                        }
+                        val history = remember(data) {
+                            (data.apple.history + data.google.history).sortedByDescending { it.time }
+                        }
+                        if (history.size > data.fixes.size) {
+                            var open by remember { mutableStateOf(false) }
+                            Box {
+                                OutlinedButton(onClick = { open = true }) { Text("위치 기록  ${history.size}건  ▾") }
+                                DropdownMenu(open, onDismissRequest = { open = false }) {
+                                    history.forEach { item ->
+                                        DropdownMenuItem(text = { Text("${item.source.label}  ${item.date()}") },
+                                            onClick = { focused = item; open = false })
+                                    }
+                                }
+                            }
+                            if (fix != null && fix !in data.fixes) Text("${fix.source.label}  ${fix.date()}\n${fix.lat}, ${fix.lon}")
                         }
                     }
                 }
             }
-            if (vm.busy) Text("서버에서 기기 정보를 확인하고 있습니다…", color = Muted)
+            return@Page
+        }
+        vm.devices.forEach { device ->
+            Surface(color = if (selected == device) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                shape = Rounded, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).clickable(enabled = !vm.busy) { vm.select(device) }.padding(vertical = 6.dp)) {
+                        Text(device.name, fontWeight = FontWeight.Bold)
+                        Text(listOfNotNull(device.apple?.let { "Apple" }, device.google?.let { "Google" }).joinToString(" · "), color = Muted)
+                    }
+                    OutlinedButton(onClick = { vm.error = ""; vm.draft = device }, enabled = !vm.busy) { Text("편집") }
+                }
+            }
+        }
+        if (selected != null) {
+            TextButton(onClick = { vm.deviceTab = false }) { Text("${selected.name} 지도에서 보기") }
             if (selected.apple != null) {
                 Text(if (vm.hasKey) "Apple 개인키가 이 휴대전화에 저장되어 있습니다."
                     else "Apple 위치를 보려면 이 기기의 *_devices.json을 가져오세요.",
@@ -263,12 +344,15 @@ private fun explain(status: String) = when (status) {
     else -> "서비스에 연결할 수 없습니다"
 }
 
+private fun Fix.date() = Instant.ofEpochSecond(time).atZone(ZoneId.systemDefault())
+    .format(DateTimeFormatter.ofPattern("yyyy.MM.dd  HH:mm:ss  z"))
+
 @Composable
 private fun ReportCard(reading: Reading, focused: Boolean, latest: Boolean, onTap: () -> Unit) {
     val fix = reading.fix
     val tint = reading.source.tint
     Surface(Modifier.fillMaxWidth().clip(Rounded).clickable(enabled = fix != null, onClick = onTap),
-        shape = Rounded, color = if (focused) tint.copy(alpha = 0.09f) else Color.White) {
+        shape = Rounded, color = if (focused) tint.copy(alpha = 0.13f) else MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(10.dp).background(tint, RoundedCornerShape(50)))
@@ -278,8 +362,7 @@ private fun ReportCard(reading: Reading, focused: Boolean, latest: Boolean, onTa
             }
             if (fix == null) Text(explain(reading.status), color = Muted)
             else {
-                val time = Instant.ofEpochSecond(fix.time).atZone(ZoneId.systemDefault())
-                Text(time.format(DateTimeFormatter.ofPattern("yyyy.MM.dd  HH:mm:ss  z")), color = Ink)
+                Text(fix.date(), color = Ink)
                 Text(String.format(Locale.US, "%.6f, %.6f", fix.lat, fix.lon) +
                     if (fix.accuracy > 0) "   ±${fix.accuracy} m" else "", color = Muted, fontSize = 13.sp)
             }

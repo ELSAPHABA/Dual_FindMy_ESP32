@@ -5,6 +5,7 @@ import os
 import hashlib
 import secrets
 import sys
+import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated
@@ -14,7 +15,7 @@ import httpx
 import psycopg
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -335,7 +336,7 @@ def delete(device_id: UUID, user: Session):
 
 
 @api.get("/devices/{device_id}/locations")
-async def locations(device_id: UUID, user: Session):
+async def locations(device_id: UUID, user: Session, days: Annotated[int | None, Query(ge=0, le=7)] = None):
     row = await asyncio.to_thread(device, device_id, user)
     # The two mounted account volumes belong to one operator only.
     if user["owner"] != operator:
@@ -343,6 +344,24 @@ async def locations(device_id: UUID, user: Session):
     apple, google = await asyncio.gather(
         query("apple", row["apple_id"]), query("google", row["google_id"])
     )
+    if days is not None:
+        now = int(time.time())
+        for group in (apple, google):
+            if group["status"] != "ok":
+                continue
+            reports = group.get("reports")
+            if not isinstance(reports, list):
+                group.update(status="invalid_response", reports=[])
+                continue
+            rows = [
+                r for r in reports if isinstance(r, dict)
+                and isinstance(r.get("timestamp"), (int, float)) and 0 < r["timestamp"] <= now
+            ]
+            if days:
+                rows = [r for r in rows if r["timestamp"] >= now - days * 86400]
+            elif rows:
+                rows = [max(rows, key=lambda r: r["timestamp"])]
+            group.update(reports=rows, status="ok" if rows else "no_reports")
     return {"device_id": device_id, "apple": apple, "google": google}
 
 

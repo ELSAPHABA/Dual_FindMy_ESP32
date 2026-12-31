@@ -3,6 +3,7 @@ package dev.elsaphaba.dual
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.MockResponse
@@ -45,15 +46,16 @@ class DashboardTest {
             assertEquals(device, api.save(device.copy(id = "")))
             assertEquals(device, api.list().single())
             assertEquals("Changed", api.save(device.copy(name = "Changed")).name)
-            val data = api.locate(device)
+            val data = api.locate(device, 0)
             vault.put(api, id, raw)
-            val reports = parseReports(data, vault.get(api, id))
+            val reports = parseReports(data, vault.get(api, id), days = 0)
             assertEquals(listOf(Source.GOOGLE, Source.APPLE), reports.fixes.map { it.source })
             api.delete(device)
             api.logout()
             for (verb in listOf("POST", "POST", "GET", "PATCH", "GET", "DELETE", "POST")) {
                 val request = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
                 assertEquals(verb, request.method)
+                if (request.path!!.contains("/locations")) assertTrue(request.path!!.endsWith("?days=0"))
                 if (request.path != "/api/v1/login") assertEquals("Bearer test-session", request.getHeader("Authorization"))
                 if (request.path == "/api/v1/devices" && verb == "POST")
                     assertEquals(3, JSONObject(request.body.readUtf8()).length())
@@ -62,9 +64,14 @@ class DashboardTest {
             reply("""{"access_token":"ui-session"}""")
             reply("[$row]")
             reply(locations)
+            reply("[$row]")
+            reply(locations)
+            reply("[$row]")
             server.enqueue(MockResponse().setResponseCode(401))
             val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Dashboard::class.java] }
+            ui.onNodeWithContentDescription("설정").performClick()
             ui.runOnIdle {
+                vm.options(auto = true, range = 0)
                 vm.address = api.base
                 vm.username = api.user
                 vm.cert = cert.certificate.encoded
@@ -74,6 +81,19 @@ class DashboardTest {
             ui.waitUntil(15000) { vm.reports != null || vm.error.isNotEmpty() }
             assertEquals("", vm.error)
             assertTrue(vm.hasKey)
+            ui.onNodeWithText("기기").performClick()
+            ui.onNodeWithText("편집").assertExists()
+            ui.onNodeWithText("지도").performClick()
+            val restored = ui.runOnIdle { Dashboard(ui.activity.application) }
+            ui.waitUntil(15000) { !restored.busy }
+            assertEquals(vm.reports, restored.reports)
+            assertEquals(0, restored.days)
+            ui.runOnIdle { vm.options(auto = false) }
+            val manual = ui.runOnIdle { Dashboard(ui.activity.application) }
+            ui.waitUntil(15000) { !manual.busy }
+            assertEquals(device.id, manual.selected?.id)
+            assertNull(manual.reports)
+            ui.runOnIdle { vm.options(auto = true) }
             vault.remove(api, id)
             assertNull(vault.get(api, id))
             ui.onNodeWithText("Google 위치").assertExists()
@@ -81,10 +101,33 @@ class DashboardTest {
             ui.onNodeWithText("Apple 위치").assertExists()
             ui.onNodeWithText("이번 로그인 동안 지도 보기").performScrollTo().performClick()
             ui.onNodeWithText("© OpenStreetMap contributors").assertExists()
+            if (InstrumentationRegistry.getArguments().getString("gps") == "yes") {
+                ui.runOnIdle { vm.options(phone = true) }
+                ui.waitUntil(25000) { ui.onAllNodesWithText("내 위치").fetchSemanticsNodes().isNotEmpty() }
+                ui.onNodeWithText("내 위치").performClick()
+                ui.runOnIdle { vm.options(phone = false) }
+                ui.onNodeWithText("내 위치").assertDoesNotExist()
+            }
             ui.onNodeWithText("새로고침").performScrollTo().performClick()
             ui.waitUntil(15000) { !vm.signedIn }
             ui.onNodeWithText("세션이 만료됐습니다. 다시 로그인하세요.").assertExists()
             ui.onNodeWithText("로그인").assertExists()
+            assertFalse(ui.runOnIdle { Dashboard(ui.activity.application).signedIn })
+        }
+    }
+
+    @Test fun httpRequiresConfirmation() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse().setResponseCode(401))
+            ui.onNodeWithContentDescription("설정").performClick()
+            ui.onNodeWithText("서버 주소").performTextReplacement("http://127.0.0.1:${server.port}")
+            ui.onNodeWithText("비밀번호").performTextInput("test-only-password")
+            ui.onNodeWithText("로그인").performScrollTo().performClick()
+            ui.onNodeWithText("HTTP로 연결할까요?").assertExists()
+            assertEquals(0, server.requestCount)
+            ui.onNodeWithText("확인").performClick()
+            assertEquals("/api/v1/login", server.takeRequest(10, TimeUnit.SECONDS)?.path)
         }
     }
 }

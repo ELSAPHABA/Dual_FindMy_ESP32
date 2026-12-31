@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.net.URI
+import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -25,10 +26,10 @@ class HttpError(val code: Int) : Exception()
 
 fun origin(raw: String): String {
     val uri = URI(raw.trim())
-    require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null &&
+    require(uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank() && uri.rawUserInfo == null &&
         uri.rawQuery == null && uri.rawFragment == null && uri.path in listOf("", "/") &&
         (uri.port == -1 || uri.port in 1..65535))
-    return "https://" + uri.rawAuthority
+    return uri.scheme + "://" + uri.rawAuthority
 }
 
 fun parseCertificate(bytes: ByteArray): X509Certificate {
@@ -40,7 +41,10 @@ fun parseCertificate(bytes: ByteArray): X509Certificate {
 fun hash(data: ByteArray) = Base64.getUrlEncoder().withoutPadding()
     .encodeToString(MessageDigest.getInstance("SHA-256").digest(data))
 
-class Client(val base: String, val user: String, certificate: ByteArray?) {
+class Client(val base: String, val user: String, certificate: ByteArray?, session: String? = null) {
+    init {
+        require(origin(base) == base && (certificate == null || base.startsWith("https://")))
+    }
     private val factory = certificate?.let {
         val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
             load(null, null)
@@ -50,16 +54,16 @@ class Client(val base: String, val user: String, certificate: ByteArray?) {
         trust.init(store)
         SSLContext.getInstance("TLS").apply { init(null, trust.trustManagers, null) }.socketFactory
     }
-    private var token: String? = null
+    private var token = session
 
     private fun request(path: String, verb: String = "GET", data: JSONObject? = null): String {
-        val conn = URL("$base/api/v1/$path").openConnection() as HttpsURLConnection
+        val conn = URL("$base/api/v1/$path").openConnection() as HttpURLConnection
         try {
-            factory?.let { conn.sslSocketFactory = it }
+            factory?.let { (conn as HttpsURLConnection).sslSocketFactory = it }
             conn.instanceFollowRedirects = false
             conn.useCaches = false
             conn.connectTimeout = 8000
-            conn.readTimeout = if (path.endsWith("/locations")) 42000 else 12000
+            conn.readTimeout = if (path.contains("/locations")) 42000 else 12000
             conn.requestMethod = verb
             token?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
             if (data != null) {
@@ -75,9 +79,9 @@ class Client(val base: String, val user: String, certificate: ByteArray?) {
         }
     }
 
-    fun login(password: String) {
+    fun login(password: String): String {
         val body = JSONObject().put("username", user).put("password", password)
-        token = JSONObject(request("login", "POST", body)).getString("access_token")
+        return JSONObject(request("login", "POST", body)).getString("access_token").also { token = it }
     }
 
     fun logout() = request("logout", "POST")
@@ -94,8 +98,9 @@ class Client(val base: String, val user: String, certificate: ByteArray?) {
     }
 
     fun delete(device: Device) = request(path(device.id), "DELETE")
-    fun locate(device: Device): JSONObject {
-        val json = JSONObject(request(path(device.id) + "/locations"))
+    fun locate(device: Device, days: Int = 7): JSONObject {
+        require(days in 0..7)
+        val json = JSONObject(request(path(device.id) + "/locations?days=$days"))
         require(json.getString("device_id") == device.id)
         return json
     }
@@ -121,12 +126,16 @@ class Vault(context: Context) {
         }
     }
 
-    fun put(client: Client, id: String, raw: ByteArray) {
-        val slot = entry(client, id)
+    fun seal(slot: String, raw: ByteArray): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         cipher.updateAAD(slot.toByteArray())
-        val blob = Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(raw))
+        return Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(raw))
+    }
+
+    fun put(client: Client, id: String, raw: ByteArray) {
+        val slot = entry(client, id)
+        val blob = seal(slot, raw)
         check(prefs.edit().putString(slot, blob).commit())
     }
 
@@ -137,10 +146,14 @@ class Vault(context: Context) {
     fun get(client: Client, id: String): AppleKey? {
         val slot = entry(client, id)
         val value = prefs.getString(slot, null) ?: return null
+        return AppleKey(open(slot, value)).also { require(it.id == id) }
+    }
+
+    fun open(slot: String, value: String): ByteArray {
         val blob = Base64.getDecoder().decode(value)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, blob, 0, 12))
         cipher.updateAAD(slot.toByteArray())
-        return AppleKey(cipher.doFinal(blob, 12, blob.size - 12)).also { require(it.id == id) }
+        return cipher.doFinal(blob, 12, blob.size - 12)
     }
 }

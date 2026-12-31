@@ -29,8 +29,53 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
     var hasKey by mutableStateOf(false)
     var draft by mutableStateOf<Device?>(null)
     var maps by mutableStateOf(false)
+    var settings by mutableStateOf(false)
+    var deviceTab by mutableStateOf(false)
+    var autoFetch by mutableStateOf(prefs.getBoolean("autoFetch", true))
+        private set
+    var showPhone by mutableStateOf(prefs.getBoolean("showPhone", false))
+        private set
+    var addresses by mutableStateOf(prefs.getBoolean("addresses", false))
+        private set
+    var days by mutableIntStateOf(prefs.getInt("days", 7).coerceIn(0, 7))
+        private set
+
+    fun options(auto: Boolean = autoFetch, phone: Boolean = showPhone, geocode: Boolean = addresses, range: Int = days) {
+        require(range in 0..7)
+        val changed = range != days
+        autoFetch = auto
+        showPhone = phone
+        addresses = geocode
+        days = range
+        prefs.edit {
+            putBoolean("autoFetch", auto)
+            putBoolean("showPhone", phone)
+            putBoolean("addresses", geocode)
+            putInt("days", range)
+        }
+        if (changed && signedIn) refresh()
+    }
+
+    private fun binding(url: String, user: String) =
+        "session\u0000$url\u0000$user\u0000" + (cert?.let { hash(it) } ?: "")
+
+    init {
+        prefs.getString("session", null)?.let { saved ->
+            perform {
+                client = io {
+                    val token = vault.open(binding(address, username), saved).decodeToString()
+                    Client(address, username, cert, token)
+                }
+                signedIn = true
+                loadList(prefs.getString("selected", null), autoFetch)
+            }
+        }
+    }
 
     private fun clearSession() {
+        prefs.edit { remove("session"); remove("selected") }
+        settings = true
+        deviceTab = false
         client = null
         signedIn = false
         devices = emptyList()
@@ -81,15 +126,21 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
     fun login(password: String) = perform {
         val url = origin(address)
         val name = username.trim()
-        val connection = io { Client(url, name, cert).also { it.login(password) } }
+        val connection = io { Client(url, name, cert) }
+        val saved = io { vault.seal(binding(url, name), connection.login(password).toByteArray()) }
         client = connection
         signedIn = true
+        settings = false
+        deviceTab = false
+        address = url
+        username = name
         prefs.edit {
+            putString("session", saved)
             putString("url", url)
             putString("user", name)
             putString("cert", cert?.let { Base64.getEncoder().encodeToString(it) })
         }
-        loadList(null)
+        loadList(null, autoFetch)
     }
 
     fun logout() {
@@ -105,21 +156,22 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun loadList(preferred: String?) {
+    private suspend fun loadList(preferred: String?, fetch: Boolean = true) {
         val api = requireNotNull(client)
         devices = io { api.list() }
-        load(devices.find { it.id == preferred } ?: devices.firstOrNull())
+        load(devices.find { it.id == preferred } ?: devices.firstOrNull(), fetch)
     }
 
-    private suspend fun load(device: Device?) {
+    private suspend fun load(device: Device?, fetch: Boolean = true) {
         reports = null
         selected = device
+        prefs.edit { putString("selected", device?.id) }
         hasKey = false
         if (device == null) return
         val api = requireNotNull(client)
         val key = device.apple?.let { io { runCatching { vault.get(api, it) }.getOrNull() } }
         hasKey = key != null
-        reports = io { parseReports(api.locate(device), key) }
+        if (fetch) reports = io { parseReports(api.locate(device, days), key, days = days) }
     }
 
     fun refresh() = perform { loadList(selected?.id) }

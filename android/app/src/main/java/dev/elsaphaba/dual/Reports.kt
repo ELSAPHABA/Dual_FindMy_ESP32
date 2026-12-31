@@ -33,7 +33,9 @@ data class Fix(val source: Source, val time: Long, val lat: Double, val lon: Dou
     }
 }
 
-data class Reading(val source: Source, val status: String, val fix: Fix? = null)
+data class Reading(val source: Source, val status: String, val history: List<Fix> = emptyList()) {
+    val fix get() = history.firstOrNull()
+}
 data class Reports(val apple: Reading, val google: Reading) {
     val fixes get() = listOfNotNull(apple.fix, google.fix).sortedByDescending { it.time }
 }
@@ -84,14 +86,16 @@ fun matchingKey(input: String, id: String): ByteArray {
     throw IllegalArgumentException("No matching key")
 }
 
-fun parseReports(json: JSONObject, key: AppleKey?, now: Long = System.currentTimeMillis() / 1000): Reports {
+fun parseReports(json: JSONObject, key: AppleKey?, now: Long = System.currentTimeMillis() / 1000, days: Int = 7): Reports {
+    require(days in 0..7)
     fun read(source: Source): Reading {
         val group = json.optJSONObject(source.name.lowercase()) ?: return Reading(source, "invalid_response")
         val status = group.optString("status")
         if (status != "ok") return Reading(source, status)
         if (source == Source.APPLE && key == null) return Reading(source, "missing_key")
         val rows = group.optJSONArray("reports") ?: return Reading(source, "invalid_response")
-        var latest: Fix? = null
+        val history = mutableListOf<Fix>()
+        var expired = false
         for (i in 0 until rows.length()) {
             val fix = runCatching {
                 val row = rows.getJSONObject(i)
@@ -99,15 +103,17 @@ fun parseReports(json: JSONObject, key: AppleKey?, now: Long = System.currentTim
                 else Fix(source, row.getLong("timestamp"), row.getDouble("latitude"),
                     row.getDouble("longitude"), row.optInt("accuracy", -1))
             }.getOrNull() ?: continue
-            if (fix.time <= now && fix.time > (latest?.time ?: 0)) latest = fix
+            if (fix.time > now) continue
+            if (days > 0 && fix.time < now - days * 86400L) expired = true else history.add(fix)
         }
         val result = when {
-            latest != null -> "ok"
-            rows.length() == 0 -> "no_reports"
+            history.isNotEmpty() -> "ok"
+            expired || rows.length() == 0 -> "no_reports"
             source == Source.APPLE -> "decrypt_failed"
             else -> "invalid_response"
         }
-        return Reading(source, result, latest)
+        history.sortByDescending { it.time }
+        return Reading(source, result, if (days == 0) history.take(1) else history)
     }
     return Reports(read(Source.APPLE), read(Source.GOOGLE))
 }
