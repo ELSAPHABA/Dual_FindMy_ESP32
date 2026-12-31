@@ -1,124 +1,244 @@
 package dev.elsaphaba.dual
 
 import android.graphics.drawable.GradientDrawable
-import android.view.MotionEvent
-import android.location.Location
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.doOnLayout
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.TilesOverlay
 import org.osmdroid.views.CustomZoomButtonsController
 import java.io.File
+import java.util.Locale
+
+data class Camera(val center: GeoPoint, val zoom: Double)
+val Fix.point get() = GeoPoint(lat, lon)
+
+private fun MapView.pin(point: GeoPoint, name: String, color: Int, size: Int, tap: () -> Unit) {
+    val scale = resources.displayMetrics.density
+    overlays.add(Marker(this).apply {
+        position = point
+        title = name
+        setAnchor(0.5f, 0.5f)
+        icon = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+            setStroke((3 * scale).toInt(), android.graphics.Color.WHITE)
+            setSize((size * scale).toInt(), (size * scale).toInt())
+        }
+        setOnMarkerClickListener { _, _ -> tap(); true }
+    })
+}
+
+private fun MapView.frame(points: List<GeoPoint>) {
+    if (points.isEmpty()) return
+    doOnLayout {
+        if (points.distinct().size == 1) {
+            controller.setZoom(16.0)
+            controller.setCenter(points.first())
+        } else {
+            val margin = (132 * resources.displayMetrics.density).toInt().coerceAtMost(minOf(width, height) / 3)
+            zoomToBoundingBox(BoundingBox.fromGeoPoints(points), false, margin)
+            if (zoomLevelDouble > 17.0) controller.setZoom(17.0)
+        }
+    }
+}
 
 @Composable
-fun MapPanel(fixes: List<Fix>, focused: Fix?, phone: Location?, enabled: Boolean, enable: () -> Unit) {
-    val here = phone?.let { GeoPoint(it.latitude, it.longitude) }
-    val center = focused?.let { GeoPoint(it.lat, it.lon) } ?: here ?: return
-    val label = focused?.source?.label ?: "내 휴대전화"
-    val tint = focused?.source?.tint ?: Color(0xffffa13b)
-    val colors = fixes.associateWith { it.source.tint.toArgb() }
-    val ink = Color(0xff123b46)
+fun MapPanel(vm: Dashboard) {
+    val context = LocalContext.current
     val dark = isSystemInDarkTheme()
     val uri = LocalUriHandler.current
-    Box(Modifier.fillMaxWidth().clip(Rounded).background(ink)) {
-        if (!enabled) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("$label 위치", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("지도를 열면 표시 영역과 IP 주소가 OpenStreetMap 타일 서버에 전달됩니다. 좌표는 아래에서 바로 확인할 수 있습니다.",
-                    color = Color(0xffd0e9e6), fontSize = 14.sp)
-                Button(onClick = enable, colors = ButtonDefaults.buttonColors(Color(0xff8cf0d2), Ink)) {
-                    Text("이번 로그인 동안 지도 보기")
+    val phone = if (vm.showPhone) phoneLocation() else null
+    val here = phone?.let { GeoPoint(it.latitude, it.longitude) }
+    val device = vm.selected
+    val data = vm.reports
+    var picked by remember(vm.overview) { mutableStateOf<Pair<Device, Fix>?>(null) }
+    val focused = picked?.takeIf { it.first == device }?.second ?: data?.fixes?.firstOrNull()
+    var details by remember(device) { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val map = remember(context, dark) {
+        Configuration.getInstance().apply {
+            userAgentValue = "DualFindMy/0.1 (dev.elsaphaba.dual; https://github.com/ELSAPHABA/Dual_FindMy_ESP32)"
+            osmdroidBasePath = File(context.cacheDir, "osm")
+            osmdroidTileCache = File(osmdroidBasePath, "tiles").apply { mkdirs() }
+            expirationExtendedDuration = 7L * 86400000
+        }
+        MapView(context).apply {
+            setTileSource(XYTileSource("OSM", 0, 19, 256, ".png", arrayOf("https://tile.openstreetmap.org/")))
+            if (dark) overlayManager.tilesOverlay.setColorFilter(TilesOverlay.INVERT_COLORS)
+            setMultiTouchControls(true)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            val initial = vm.camera ?: Camera(GeoPoint(36.4, 127.8), 6.0)
+            controller.setZoom(initial.zoom)
+            controller.setCenter(initial.center)
+        }
+    }
+    DisposableEffect(map) {
+        onDispose {
+            if (vm.signedIn) vm.camera = Camera(GeoPoint(map.mapCenter), map.zoomLevelDouble)
+            map.onDetach()
+        }
+    }
+
+    val pins = vm.readings.flatMap { (owner, reports) -> reports.fixes.map { owner to it } }
+    val selectedPin = focused?.let { fix -> device?.let { it to fix } }
+    val apple = Source.APPLE.tint.toArgb()
+    val google = Source.GOOGLE.tint.toArgb()
+    val choose: (Device, Fix) -> Unit = { owner, fix ->
+        vm.choose(owner)
+        picked = owner to fix
+        details = false
+        map.controller.setZoom(16.0)
+        map.controller.setCenter(fix.point)
+    }
+    LaunchedEffect(map, pins, selectedPin, here) {
+        map.overlays.clear()
+        if (here != null) map.pin(here, "내 위치", 0xffffa13b.toInt(), 22) { map.controller.animateTo(here) }
+        for ((owner, fix) in (pins + listOfNotNull(selectedPin)).distinct().sortedBy { it == selectedPin }) {
+            val color = if (fix.source == Source.APPLE) apple else google
+            map.pin(fix.point, "${owner.name} · ${fix.source.label}", color,
+                if ((owner to fix) == selectedPin) 32 else 24) { choose(owner, fix) }
+        }
+        map.invalidate()
+    }
+    var framed by remember(map) { mutableIntStateOf(if (vm.camera != null) vm.overview else -1) }
+    LaunchedEffect(map, vm.overview, pins, here != null) {
+        if (pins.isNotEmpty() && framed != vm.overview) {
+            map.frame(pins.map { it.second.point })
+            framed = vm.overview
+        } else if (pins.isEmpty() && here != null) map.frame(listOf(here))
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        key(map) { AndroidView(factory = { map }, modifier = Modifier.fillMaxSize()) }
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) {
+                Surface(shape = Rounded, shadowElevation = 4.dp,
+                    onClick = {
+                        if (!vm.signedIn) vm.settings = true
+                        else if (device == null) vm.deviceTab = true
+                        else menu = true
+                    }) {
+                    Row(Modifier.padding(horizontal = 16.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.LocationOn, null, tint = Mint)
+                        Spacer(Modifier.width(8.dp))
+                        Text(device?.name ?: "Dual FindMy", Modifier.weight(1f), fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Default.ArrowDropDown, "기기 선택")
+                    }
+                }
+                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("전체 기기  ${vm.devices.size}") }, onClick = {
+                        menu = false
+                        map.frame(pins.map { it.second.point })
+                    })
+                    vm.devices.forEach { owner ->
+                        DropdownMenuItem(text = { Text(owner.name) }, onClick = {
+                            menu = false
+                            val fix = vm.readings[owner]?.fixes?.firstOrNull()
+                            if (fix != null) choose(owner, fix) else vm.select(owner)
+                        })
+                    }
                 }
             }
-        } else {
-            key(focused, fixes, dark) {
-                var map by remember { mutableStateOf<MapView?>(null) }
-                var phoneMarker by remember { mutableStateOf<Marker?>(null) }
-                AndroidView(modifier = Modifier.fillMaxWidth().height(300.dp),
-                    factory = { context ->
-                        Configuration.getInstance().apply {
-                            userAgentValue = "DualFindMy/0.1 (dev.elsaphaba.dual; https://github.com/ELSAPHABA/Dual_FindMy_ESP32)"
-                            osmdroidBasePath = File(context.cacheDir, "osm")
-                            osmdroidTileCache = File(osmdroidBasePath, "tiles").apply { mkdirs() }
-                            expirationExtendedDuration = 7L * 86400000
-                        }
-                        object : MapView(context) {
-                            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                                parent?.requestDisallowInterceptTouchEvent(true)
-                                return super.dispatchTouchEvent(event)
-                            }
-                        }.apply {
-                            setTileSource(XYTileSource("OSM", 0, 19, 256, ".png", arrayOf("https://tile.openstreetmap.org/")))
-                            if (dark) overlayManager.tilesOverlay.setColorFilter(TilesOverlay.INVERT_COLORS)
-                            setMultiTouchControls(true)
-                            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-                            controller.setZoom(16.0)
-                            controller.setCenter(center)
-                            map = this
-                            val scale = resources.displayMetrics.density
-                            fixes.sortedBy { it == focused }.forEach { fix ->
-                                val size = ((if (fix == focused) 26 else 16) * scale).toInt()
-                                overlays.add(Marker(this).apply {
-                                    position = GeoPoint(fix.lat, fix.lon)
-                                    title = fix.source.label
-                                    setAnchor(0.5f, 0.5f)
-                                    icon = GradientDrawable().apply {
-                                        shape = GradientDrawable.OVAL
-                                        setColor(colors.getValue(fix))
-                                        setStroke((3 * scale).toInt(), android.graphics.Color.WHITE)
-                                        setSize(size, size)
-                                    }
-                                })
-                            }
-                        }
-                    }, update = { view ->
-                        val marker = phoneMarker ?: Marker(view).apply {
-                            title = "내 휴대전화"
-                            setAnchor(0.5f, 0.5f)
-                            val scale = view.resources.displayMetrics.density
-                            icon = GradientDrawable().apply {
-                                shape = GradientDrawable.OVAL
-                                setColor(0xffffa13b.toInt())
-                                setStroke((3 * scale).toInt(), android.graphics.Color.WHITE)
-                                setSize((22 * scale).toInt(), (22 * scale).toInt())
-                            }
-                            phoneMarker = this
-                            view.overlays.add(this)
-                        }
-                        marker.isEnabled = here != null
-                        if (here != null) marker.position = here
-                        view.invalidate()
-                    }, onRelease = { it.onDetach() })
-                if (here != null) FilledTonalButton(
-                    onClick = { map?.controller?.animateTo(here) },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
-                ) { Text("내 위치") }
+            FloatingActionButton(onClick = { vm.settings = true }, containerColor = MaterialTheme.colorScheme.surface) {
+                Icon(Icons.Default.Settings, "설정")
             }
-            Text(label, color = if (tint.luminance() > 0.4f) ink else Color.White, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(10.dp).background(tint, Rounded).padding(horizontal = 12.dp, vertical = 6.dp))
-            Text("© OpenStreetMap contributors", fontSize = 12.sp, color = ink,
-                modifier = Modifier.align(Alignment.BottomEnd).background(Color.White)
+        }
+
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 14.dp),
+            horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallFloatingActionButton(onClick = {
+                if (here == null) vm.settings = true else {
+                    map.controller.setZoom(16.0)
+                    map.controller.animateTo(here)
+                }
+            }, containerColor = MaterialTheme.colorScheme.surface) {
+                Icon(Icons.Default.LocationOn, "내 위치", tint = if (here != null) Color(0xffde7915) else Muted)
+            }
+            SmallFloatingActionButton(onClick = { if (vm.signedIn) vm.refresh() else vm.settings = true }) {
+                Icon(Icons.Default.Refresh, "새로고침")
+            }
+            Surface(modifier = Modifier.fillMaxWidth(), shape = Rounded, shadowElevation = 4.dp, onClick = {
+                when {
+                    !vm.signedIn -> vm.settings = true
+                    device == null -> vm.deviceTab = true
+                    data == null -> vm.refresh()
+                    else -> details = true
+                }
+            }) {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                    val fix = focused
+                    Text(device?.name ?: if (vm.signedIn) "기기 추가" else "연결 설정",
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    when {
+                        fix != null -> Text("${fix.source.label} · ${fix.date()}", color = fix.source.tint, fontSize = 14.sp)
+                        vm.busy -> Text("기기 위치를 조회하고 있습니다…")
+                        !vm.signedIn -> Text("설정에서 조회 서버와 계정을 연결하세요.")
+                        device == null -> Text("기기 탭에서 조회할 기기를 등록하세요.")
+                        data == null -> Text("새로고침을 눌러 위치를 조회하세요.")
+                        else -> Text("위치 보고 없음 · 서비스 상태 보기")
+                    }
+                }
+            }
+            Text("© OpenStreetMap contributors", fontSize = 12.sp, color = Ink,
+                modifier = Modifier.background(MaterialTheme.colorScheme.surface)
                     .clickable { runCatching { uri.openUri("https://www.openstreetmap.org/copyright") } }
-                    .padding(horizontal = 6.dp, vertical = 3.dp))
+                    .padding(horizontal = 5.dp))
+        }
+    }
+    if (details && data != null && device != null) {
+        ReportDetails(vm, device, data, focused, { details = false }) { choose(device, it) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReportDetails(vm: Dashboard, device: Device, data: Reports, fix: Fix?, close: () -> Unit, choose: (Fix) -> Unit) {
+    ModalBottomSheet(onDismissRequest = close) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("${device.name} · ${period(vm.days)}", fontWeight = FontWeight.Bold)
+            if (fix != null) {
+                Text("${fix.date()}  " + String.format(Locale.US, "%.6f, %.6f", fix.lat, fix.lon))
+                if (vm.addresses) Address(fix)
+            }
+            for (reading in listOf(data.apple, data.google)) {
+                ReportCard(reading, reading.fix != null && reading.fix == fix,
+                    data.fixes.firstOrNull() == reading.fix) { reading.fix?.let(choose) }
+            }
+            val history = remember(data) { (data.apple.history + data.google.history).sortedByDescending { it.time } }
+            if (history.size > data.fixes.size) {
+                Text("위치 기록  ${history.size}건", fontWeight = FontWeight.Bold)
+                history.forEach { item ->
+                    TextButton(onClick = { choose(item) }) { Text("${item.source.label}  ${item.date()}") }
+                }
+            }
         }
     }
 }

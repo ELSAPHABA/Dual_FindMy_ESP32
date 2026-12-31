@@ -1,7 +1,10 @@
 package dev.elsaphaba.dual
 
+import android.view.MotionEvent
+import android.view.ViewGroup
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.descendants
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.UUID
@@ -14,9 +17,13 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
 
 class DashboardTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    private fun map() = (ui.activity.window.decorView as ViewGroup).descendants.filterIsInstance<MapView>().single()
 
     @Test fun localHttpsAndMap() {
         val cert = HeldCertificate.Builder().addSubjectAlternativeName("127.0.0.1").build()
@@ -61,14 +68,21 @@ class DashboardTest {
                     assertEquals(3, JSONObject(request.body.readUtf8()).length())
             }
 
+            val second = Device(UUID.randomUUID().toString(), "Spare", null, "other")
+            val other = second.body().put("id", second.id)
+            val more = """{"device_id":"${second.id}","apple":{"status":"not_linked"},
+                "google":{"status":"ok","reports":[{"timestamp":1700000002,"latitude":36.35,"longitude":127.38}]}}"""
             reply("""{"access_token":"ui-session"}""")
-            reply("[$row]")
-            reply(locations)
-            reply("[$row]")
-            reply(locations)
+            repeat(2) {
+                reply("[$row,$other]")
+                reply(locations)
+                reply(more)
+            }
             reply("[$row]")
             server.enqueue(MockResponse().setResponseCode(401))
             val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Dashboard::class.java] }
+            ui.onNodeWithText("© OpenStreetMap contributors").assertExists()
+            ui.runOnIdle { assertTrue(map().overlays.isEmpty()) }
             ui.onNodeWithContentDescription("설정").performClick()
             ui.runOnIdle {
                 vm.options(auto = true, range = 0)
@@ -78,11 +92,26 @@ class DashboardTest {
             }
             ui.onNodeWithText("비밀번호").performTextInput("test-only-password")
             ui.onNodeWithText("로그인").performScrollTo().performClick()
-            ui.waitUntil(15000) { vm.reports != null || vm.error.isNotEmpty() }
+            ui.waitUntil(30000) { !vm.busy }
             assertEquals("", vm.error)
             assertTrue(vm.hasKey)
+            assertEquals(2, vm.readings.size)
+            ui.runOnIdle {
+                val view = map()
+                val markers = view.overlays.filterIsInstance<Marker>()
+                assertEquals(3, markers.size)
+                val marker = markers.single { it.title.startsWith("Spare") }
+                val p = view.projection.toPixels(marker.position, null)
+                assertTrue(p.x in 0..view.width && p.y in 0..view.height)
+                val tap = MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, p.x.toFloat(), p.y.toFloat(), 0)
+                try { assertTrue(marker.onSingleTapConfirmed(tap, view)) } finally { tap.recycle() }
+                assertEquals(second, vm.selected)
+            }
+            ui.onAllNodesWithText("Spare").assertCountEquals(2)
+            ui.onNodeWithContentDescription("기기 선택").performClick()
+            ui.onNodeWithText("Changed").performClick()
             ui.onNodeWithText("기기").performClick()
-            ui.onNodeWithText("편집").assertExists()
+            ui.onAllNodesWithText("편집").assertCountEquals(2)
             ui.onNodeWithText("지도").performClick()
             val restored = ui.runOnIdle { Dashboard(ui.activity.application) }
             ui.waitUntil(15000) { !restored.busy }
@@ -96,19 +125,18 @@ class DashboardTest {
             ui.runOnIdle { vm.options(auto = true) }
             vault.remove(api, id)
             assertNull(vault.get(api, id))
-            ui.onNodeWithText("Google 위치").assertExists()
+            ui.onNodeWithText("Google ·", substring = true).performClick()
             ui.onNodeWithText("Apple Find My").performScrollTo().performClick()
-            ui.onNodeWithText("Apple 위치").assertExists()
-            ui.onNodeWithText("이번 로그인 동안 지도 보기").performScrollTo().performClick()
+            ui.onNodeWithText("Apple ·", substring = true).assertExists()
             ui.onNodeWithText("© OpenStreetMap contributors").assertExists()
             if (InstrumentationRegistry.getArguments().getString("gps") == "yes") {
                 ui.runOnIdle { vm.options(phone = true) }
-                ui.waitUntil(25000) { ui.onAllNodesWithText("내 위치").fetchSemanticsNodes().isNotEmpty() }
-                ui.onNodeWithText("내 위치").performClick()
+                ui.waitUntil(25000) { ui.runOnIdle { map().overlays.filterIsInstance<Marker>().any { it.title == "내 위치" } } }
+                ui.onNodeWithContentDescription("내 위치").performClick()
                 ui.runOnIdle { vm.options(phone = false) }
-                ui.onNodeWithText("내 위치").assertDoesNotExist()
+                ui.runOnIdle { assertFalse(map().overlays.filterIsInstance<Marker>().any { it.title == "내 위치" }) }
             }
-            ui.onNodeWithText("새로고침").performScrollTo().performClick()
+            ui.onNodeWithContentDescription("새로고침").performClick()
             ui.waitUntil(15000) { !vm.signedIn }
             ui.onNodeWithText("세션이 만료됐습니다. 다시 로그인하세요.").assertExists()
             ui.onNodeWithText("로그인").assertExists()

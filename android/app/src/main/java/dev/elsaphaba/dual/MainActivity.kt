@@ -32,7 +32,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
@@ -74,7 +73,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }) { inset ->
                     Column(Modifier.padding(inset).consumeWindowInsets(inset).imePadding()) {
-                        Header(model)
+                        if (model.settings || model.deviceTab || model.draft != null) Header(model)
                         if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (model.error.isNotBlank() && model.draft == null) {
                             Text(model.error, Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
@@ -83,8 +82,9 @@ class MainActivity : ComponentActivity() {
                         when {
                             model.settings -> Settings(model)
                             model.draft != null -> Editor(model)
+                            !model.deviceTab -> MapPanel(model)
                             !model.signedIn -> Page {
-                                Title(if (model.deviceTab) "내 기기" else "내 기기 찾기")
+                                Title("내 기기")
                                 Text("설정에서 조회 서버와 계정을 연결하세요.", color = Muted)
                                 Button(onClick = { model.settings = true }) { Text("연결 설정") }
                             }
@@ -229,72 +229,16 @@ private fun Confirm(title: String, detail: String, close: () -> Unit, confirm: (
 private fun Home(vm: Dashboard) {
     val registration = filePicker(vm::registration)
     val pick = filePicker(vm::changeKey)
-    var menu by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf(false) }
     val selected = vm.selected
     Page {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (vm.deviceTab) "내 기기  ${vm.devices.size}" else period(vm.days), color = Muted, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("내 기기  ${vm.devices.size}", color = Muted, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = vm::refresh, enabled = !vm.busy) { Text("새로고침") }
         }
         if (selected == null && !vm.busy) {
             Title("기기를 등록하세요")
             Text("PC에서 만든 device.json을 가져오거나 조회 ID를 직접 입력하세요.", color = Muted)
-            if (!vm.deviceTab) Button(onClick = { vm.deviceTab = true }) { Text("기기 추가") }
-        }
-        if (!vm.deviceTab) {
-            val phone = if (vm.showPhone) phoneLocation() else null
-            if (vm.showPhone && phone == null) Text("휴대전화 위치 확인 중 · 위치 설정과 권한을 확인하세요.", color = Muted)
-            if (selected != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    Text(selected.name + "  ▾", fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable(enabled = !vm.busy) { menu = true }.padding(vertical = 6.dp))
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        vm.devices.forEach { device ->
-                            DropdownMenuItem(text = { Text(device.name) }, onClick = { menu = false; vm.select(device) })
-                        }
-                    }
-                }
-            }
-            val data = vm.reports
-            key(selected?.id, data) {
-                var focused by remember { mutableStateOf(data?.fixes?.firstOrNull()) }
-                val fix = focused
-                if (fix != null || phone != null) {
-                    val markers = (data?.fixes.orEmpty() + listOfNotNull(fix)).distinct()
-                    MapPanel(markers, fix, phone, vm.maps) { vm.maps = true }
-                }
-                when {
-                    vm.busy -> Text("서버에서 기기 정보를 확인하고 있습니다…", color = Muted)
-                    data == null && selected != null -> Text("새로고침을 눌러 위치를 조회하세요.", color = Muted)
-                    data != null -> {
-                        if (fix == null) Text("표시할 위치 보고가 없습니다.", color = Muted)
-                        else if (vm.addresses) Address(fix)
-                        for (reading in listOf(data.apple, data.google)) {
-                            ReportCard(reading, reading.fix != null && reading.fix == fix,
-                                data.fixes.firstOrNull() == reading.fix) { focused = reading.fix }
-                        }
-                        val history = remember(data) {
-                            (data.apple.history + data.google.history).sortedByDescending { it.time }
-                        }
-                        if (history.size > data.fixes.size) {
-                            var open by remember { mutableStateOf(false) }
-                            Box {
-                                OutlinedButton(onClick = { open = true }) { Text("위치 기록  ${history.size}건  ▾") }
-                                DropdownMenu(open, onDismissRequest = { open = false }) {
-                                    history.forEach { item ->
-                                        DropdownMenuItem(text = { Text("${item.source.label}  ${item.date()}") },
-                                            onClick = { focused = item; open = false })
-                                    }
-                                }
-                            }
-                            if (fix != null && fix !in data.fixes) Text("${fix.source.label}  ${fix.date()}\n${fix.lat}, ${fix.lon}")
-                        }
-                    }
-                }
-            }
-            return@Page
         }
         vm.devices.forEach { device ->
             Surface(color = if (selected == device) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
@@ -309,7 +253,7 @@ private fun Home(vm: Dashboard) {
             }
         }
         if (selected != null) {
-            TextButton(onClick = { vm.deviceTab = false }) { Text("${selected.name} 지도에서 보기") }
+            TextButton(onClick = { vm.reports?.fixes?.firstOrNull()?.let { vm.camera = Camera(it.point, 16.0) }; vm.deviceTab = false }) { Text("${selected.name} 지도에서 보기") }
             if (selected.apple != null) {
                 Text(if (vm.hasKey) "Apple 개인키가 이 휴대전화에 저장되어 있습니다."
                     else "Apple 위치를 보려면 이 기기의 *_devices.json을 가져오세요.",
@@ -344,11 +288,11 @@ private fun explain(status: String) = when (status) {
     else -> "서비스에 연결할 수 없습니다"
 }
 
-private fun Fix.date() = Instant.ofEpochSecond(time).atZone(ZoneId.systemDefault())
+fun Fix.date() = Instant.ofEpochSecond(time).atZone(ZoneId.systemDefault())
     .format(DateTimeFormatter.ofPattern("yyyy.MM.dd  HH:mm:ss  z"))
 
 @Composable
-private fun ReportCard(reading: Reading, focused: Boolean, latest: Boolean, onTap: () -> Unit) {
+fun ReportCard(reading: Reading, focused: Boolean, latest: Boolean, onTap: () -> Unit) {
     val fix = reading.fix
     val tint = reading.source.tint
     Surface(Modifier.fillMaxWidth().clip(Rounded).clickable(enabled = fix != null, onClick = onTap),

@@ -25,10 +25,14 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
     var error by mutableStateOf("")
     var devices by mutableStateOf(emptyList<Device>())
     var selected by mutableStateOf<Device?>(null)
-    var reports by mutableStateOf<Reports?>(null)
-    var hasKey by mutableStateOf(false)
+    val readings = mutableStateMapOf<Device, Reports>()
+    val reports get() = readings[selected]
+    private val keys = mutableStateMapOf<Device, Boolean>()
+    val hasKey get() = keys[selected] == true
+    var camera: Camera? = null
+    var overview by mutableIntStateOf(0)
+        private set
     var draft by mutableStateOf<Device?>(null)
-    var maps by mutableStateOf(false)
     var settings by mutableStateOf(false)
     var deviceTab by mutableStateOf(false)
     var autoFetch by mutableStateOf(prefs.getBoolean("autoFetch", true))
@@ -81,9 +85,9 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
         devices = emptyList()
         selected = null
         draft = null
-        reports = null
-        maps = false
-        hasKey = false
+        readings.clear()
+        keys.clear()
+        camera = null
     }
 
     private fun perform(block: suspend () -> Unit) {
@@ -159,23 +163,45 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
     private suspend fun loadList(preferred: String?, fetch: Boolean = true) {
         val api = requireNotNull(client)
         devices = io { api.list() }
-        load(devices.find { it.id == preferred } ?: devices.firstOrNull(), fetch)
+        readings.keys.retainAll(devices.toSet())
+        keys.keys.retainAll(devices.toSet())
+        val first = devices.find { it.id == preferred } ?: devices.firstOrNull()
+        choose(first)
+        if (first == null) return
+        if (!fetch) {
+            load(first, false)
+            return
+        }
+        // The Google provider takes an exclusive lock during each lookup.
+        for (device in devices.sortedBy { it != first }) {
+            try {
+                load(device)
+            } catch (e: Exception) {
+                if (e is CancellationException || e is HttpError && e.code in listOf(401, 403)) throw e
+                val status = if (e is SocketTimeoutException) "timeout" else "unavailable"
+                readings[device] = Reports(Reading(Source.APPLE, status), Reading(Source.GOOGLE, status))
+            }
+        }
+        overview++
     }
 
-    private suspend fun load(device: Device?, fetch: Boolean = true) {
-        reports = null
+    fun choose(device: Device?) {
         selected = device
         prefs.edit { putString("selected", device?.id) }
-        hasKey = false
-        if (device == null) return
+    }
+
+    private suspend fun load(device: Device, fetch: Boolean = true) {
         val api = requireNotNull(client)
         val key = device.apple?.let { io { runCatching { vault.get(api, it) }.getOrNull() } }
-        hasKey = key != null
-        if (fetch) reports = io { parseReports(api.locate(device, days), key, days = days) }
+        keys[device] = key != null
+        if (fetch) readings[device] = io { parseReports(api.locate(device, days), key, days = days) }
     }
 
     fun refresh() = perform { loadList(selected?.id) }
-    fun select(device: Device) = perform { load(device) }
+    fun select(device: Device) {
+        choose(device)
+        if (!readings.containsKey(device)) perform { load(device) }
+    }
     fun save(device: Device) = perform {
         val api = requireNotNull(client)
         val saved = io { api.save(device) }
@@ -187,7 +213,8 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
         io { api.delete(device) }
         draft = null
         selected = null
-        reports = null
+        readings.remove(device)
+        keys.remove(device)
         loadList(null)
     }
 
@@ -236,6 +263,7 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
                 raw.fill(0)
             }
         }
+        readings.remove(device)
         load(device)
     }
 }
