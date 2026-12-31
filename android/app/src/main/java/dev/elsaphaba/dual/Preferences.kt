@@ -44,7 +44,7 @@ fun Preferences(vm: Dashboard) {
         denied = !allowed
         vm.options(phone = allowed)
     }
-    Text("위치 조회", fontWeight = FontWeight.Bold, color = Mint)
+    Text("위치 조회", fontWeight = FontWeight.Bold, color = Accent)
     Option("시작 시 자동 조회", vm.autoFetch) { vm.options(auto = it) }
     Option("이 기기의 위치 표시", vm.showPhone) {
         denied = false

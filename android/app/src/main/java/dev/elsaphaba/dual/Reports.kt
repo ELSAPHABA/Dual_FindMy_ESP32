@@ -38,6 +38,7 @@ data class Reading(val source: Source, val status: String, val history: List<Fix
 }
 data class Reports(val apple: Reading, val google: Reading) {
     val fixes get() = listOfNotNull(apple.fix, google.fix).sortedByDescending { it.time }
+    val history by lazy { (apple.history + google.history).sortedByDescending { it.time } }
 }
 
 // The server stores the hash of the 28-byte public X coordinate, never the scalar.

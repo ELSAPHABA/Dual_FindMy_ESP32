@@ -35,6 +35,8 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
     var draft by mutableStateOf<Device?>(null)
     var settings by mutableStateOf(false)
     var deviceTab by mutableStateOf(false)
+    var historyMode by mutableStateOf(false)
+        private set
     var autoFetch by mutableStateOf(prefs.getBoolean("autoFetch", true))
         private set
     var showPhone by mutableStateOf(prefs.getBoolean("showPhone", false))
@@ -57,7 +59,10 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
             putBoolean("addresses", geocode)
             putInt("days", range)
         }
-        if (changed && signedIn) refresh()
+        if (changed && signedIn) {
+            readings.clear()
+            refresh()
+        }
     }
 
     private fun binding(url: String, user: String) =
@@ -88,6 +93,7 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
         readings.clear()
         keys.clear()
         camera = null
+        historyMode = false
     }
 
     private fun perform(block: suspend () -> Unit) {
@@ -185,7 +191,8 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
         overview++
     }
 
-    fun choose(device: Device?) {
+    private fun choose(device: Device?) {
+        if (device?.id != selected?.id) historyMode = false
         selected = device
         prefs.edit { putString("selected", device?.id) }
     }
@@ -198,9 +205,16 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() = perform { loadList(selected?.id) }
-    fun select(device: Device) {
+    fun showHistory(device: Device) {
         choose(device)
+        historyMode = true
+        deviceTab = false
+        camera = null
         if (!readings.containsKey(device)) perform { load(device) }
+    }
+
+    fun showLatest() {
+        historyMode = false
     }
     fun save(device: Device) = perform {
         val api = requireNotNull(client)

@@ -2,6 +2,7 @@ package dev.elsaphaba.dual
 
 import android.view.MotionEvent
 import android.view.ViewGroup
+import android.graphics.drawable.GradientDrawable
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.descendants
@@ -24,6 +25,43 @@ class DashboardTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun map() = (ui.activity.window.decorView as ViewGroup).descendants.filterIsInstance<MapView>().single()
+
+    @Test fun latestAndHistoryByDevice() {
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Dashboard::class.java] }
+        val bike = Device("one", "Bike", "apple", "google")
+        val bag = Device("two", "Bag", null, "second")
+        val now = System.currentTimeMillis() / 1000
+        val a = Fix(Source.APPLE, now, 37.55, 126.98, 10)
+        val g = a.copy(source = Source.GOOGLE, time = now - 5)
+        val apple = Reading(Source.APPLE, "ok", listOf(a, a.copy(time = now - 3600, lat = 37.48)))
+        val google = Reading(Source.GOOGLE, "ok", listOf(g, g.copy(time = now - 86400, lon = 127.11)))
+        ui.runOnIdle {
+            vm.options(range = 3)
+            vm.signedIn = true
+            vm.devices = listOf(bike, bag)
+            vm.selected = bike
+            vm.readings[bike] = Reports(apple, google)
+            vm.readings[bag] = Reports(Reading(Source.APPLE, "not_linked"),
+                Reading(Source.GOOGLE, "ok", listOf(g.copy(lat = 37.52))))
+        }
+        ui.runOnIdle {
+            val markers = map().overlays.filterIsInstance<Marker>()
+            assertEquals(3, markers.size)
+            assertEquals(2, markers.map { (it.icon as GradientDrawable).color!!.defaultColor }.distinct().size)
+        }
+        ui.onNodeWithText("기기").performClick()
+        ui.onNodeWithText("Bike").performClick()
+        ui.onNodeWithText("최근 3일").assertExists()
+        ui.runOnIdle {
+            val markers = map().overlays.filterIsInstance<Marker>()
+            assertEquals(4, markers.size)
+            assertTrue(markers.all { it.title.startsWith("Bike") })
+            assertEquals(2, markers.count { it.title.endsWith("Apple") })
+            assertEquals(2, markers.count { it.title.endsWith("Google") })
+        }
+        ui.onNodeWithText("전체 기기").performClick()
+        ui.runOnIdle { assertEquals(3, map().overlays.filterIsInstance<Marker>().size) }
+    }
 
     @Test fun localHttpsAndMap() {
         val cert = HeldCertificate.Builder().addSubjectAlternativeName("127.0.0.1").build()
@@ -108,6 +146,7 @@ class DashboardTest {
                 assertEquals(second, vm.selected)
             }
             ui.onAllNodesWithText("Spare").assertCountEquals(2)
+            ui.runOnIdle { assertEquals(1, map().overlays.filterIsInstance<Marker>().size) }
             ui.onNodeWithContentDescription("기기 선택").performClick()
             ui.onNodeWithText("Changed").performClick()
             ui.onNodeWithText("기기").performClick()

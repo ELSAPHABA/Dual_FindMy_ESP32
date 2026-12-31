@@ -40,9 +40,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 val Ink @Composable get() = MaterialTheme.colorScheme.onSurface
-val Mint @Composable get() = MaterialTheme.colorScheme.primary
+val Accent @Composable get() = MaterialTheme.colorScheme.primary
 val Muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-val Source.tint @Composable get() = if (this == Source.APPLE) Mint else MaterialTheme.colorScheme.tertiary
+val Source.tint @Composable get() = if (this == Source.APPLE) Accent else MaterialTheme.colorScheme.tertiary
 val Rounded = RoundedCornerShape(18.dp)
 
 class MainActivity : ComponentActivity() {
@@ -53,15 +53,21 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             val scheme = if (isSystemInDarkTheme()) darkColorScheme(
-                primary = Color(0xff72dfbe), onPrimary = Color(0xff00382b), tertiary = Color(0xff98baff),
-                surface = Color(0xff16272d), background = Color(0xff0c181c),
-                onBackground = Color(0xffebf5f6), onSurface = Color(0xffebf5f6),
-                onSurfaceVariant = Color(0xffb0c5cb), secondaryContainer = Color(0xff214e48)
+                primary = Color(0xff9ec2ff), onPrimary = Color(0xff002e69), tertiary = Color(0xffff99cc),
+                primaryContainer = Color(0xff174583), onPrimaryContainer = Color(0xffdeebff),
+                secondary = Color(0xffb5cdff), onSecondary = Color(0xff092d60),
+                secondaryContainer = Color(0xff223e6c), onSecondaryContainer = Color(0xffdbe8ff),
+                surface = Color(0xff151e30), background = Color(0xff0b1220),
+                onBackground = Color(0xffedf3ff), onSurface = Color(0xffedf3ff),
+                onSurfaceVariant = Color(0xffb4c4df), surfaceTint = Color(0xff9ec2ff)
             ) else lightColorScheme(
-                primary = Color(0xff00765f), onPrimary = Color.White, tertiary = Color(0xff325ccb),
-                surface = Color.White, background = Color(0xfff3f6f8), onSurface = Color(0xff123b46),
-                onBackground = Color(0xff123b46), onSurfaceVariant = Color(0xff536777),
-                secondaryContainer = Color(0xffc0f1df), outline = Color(0xff8296a1)
+                primary = Color(0xff1658ce), onPrimary = Color.White, tertiary = Color(0xffb11569),
+                primaryContainer = Color(0xffdbe8ff), onPrimaryContainer = Color(0xff063a86),
+                secondary = Color(0xff2459a2), onSecondary = Color.White,
+                secondaryContainer = Color(0xffdae8ff), onSecondaryContainer = Color(0xff103b7c),
+                surface = Color.White, background = Color(0xfff3f6fc), onSurface = Color(0xff122440),
+                onBackground = Color(0xff122440), onSurfaceVariant = Color(0xff506381),
+                surfaceTint = Color(0xff1658ce), outline = Color(0xff8092b1)
             )
             MaterialTheme(colorScheme = scheme) {
                 Scaffold(containerColor = scheme.background, bottomBar = {
@@ -140,11 +146,11 @@ private fun Settings(vm: Dashboard) {
     val connect = { vm.login(password); password = "" }
     BackHandler { vm.settings = false }
     Page {
-        Text("엔드포인트", fontWeight = FontWeight.Bold, color = Mint)
+        Text("엔드포인트", fontWeight = FontWeight.Bold, color = Accent)
         if (vm.signedIn) {
             Text(vm.address)
             if (http) Text("HTTP · 암호화되지 않은 연결", color = MaterialTheme.colorScheme.error)
-            Text("계정", fontWeight = FontWeight.Bold, color = Mint)
+            Text("계정", fontWeight = FontWeight.Bold, color = Accent)
             Text(vm.username)
             OutlinedButton(onClick = vm::logout) { Text("로그아웃 및 연결 변경") }
         } else {
@@ -156,7 +162,7 @@ private fun Settings(vm: Dashboard) {
                 Text("HTTP는 비밀번호, 세션, 위치 정보를 평문으로 전송합니다.", color = MaterialTheme.colorScheme.error)
             } else {
                 Text("HTTPS 권장 · 자체 서명 서버는 신뢰하는 PC의 cert.pem을 선택하세요.", color = Muted)
-                vm.cert?.let { Text("SHA-256  " + hash(it).take(16), color = Mint) }
+                vm.cert?.let { Text("SHA-256  " + hash(it).take(16), color = Accent) }
                 Row {
                     OutlinedButton(onClick = pick, enabled = !vm.busy) { Text("인증서 선택") }
                     if (vm.cert != null) TextButton(onClick = { vm.cert = null }, enabled = !vm.busy) {
@@ -165,7 +171,7 @@ private fun Settings(vm: Dashboard) {
                 }
             }
             HorizontalDivider()
-            Text("계정", fontWeight = FontWeight.Bold, color = Mint)
+            Text("계정", fontWeight = FontWeight.Bold, color = Accent)
             OutlinedTextField(vm.username, { vm.username = it }, label = { Text("아이디") },
                 singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !vm.busy)
             OutlinedTextField(password, { password = it }, label = { Text("비밀번호") },
@@ -244,7 +250,7 @@ private fun Home(vm: Dashboard) {
             Surface(color = if (selected == device) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
                 shape = Rounded, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).clickable(enabled = !vm.busy) { vm.select(device) }.padding(vertical = 6.dp)) {
+                    Column(Modifier.weight(1f).clickable(enabled = !vm.busy) { vm.showHistory(device) }.padding(vertical = 6.dp)) {
                         Text(device.name, fontWeight = FontWeight.Bold)
                         Text(listOfNotNull(device.apple?.let { "Apple" }, device.google?.let { "Google" }).joinToString(" · "), color = Muted)
                     }
@@ -253,7 +259,7 @@ private fun Home(vm: Dashboard) {
             }
         }
         if (selected != null) {
-            TextButton(onClick = { vm.reports?.fixes?.firstOrNull()?.let { vm.camera = Camera(it.point, 16.0) }; vm.deviceTab = false }) { Text("${selected.name} 지도에서 보기") }
+            TextButton(onClick = { vm.showHistory(selected) }) { Text("${selected.name} 지도에서 보기") }
             if (selected.apple != null) {
                 Text(if (vm.hasKey) "Apple 개인키가 이 휴대전화에 저장되어 있습니다."
                     else "Apple 위치를 보려면 이 기기의 *_devices.json을 가져오세요.",
