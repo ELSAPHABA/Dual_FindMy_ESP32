@@ -1,4 +1,4 @@
-name: Deploy Dual FindMy to HongServer-RPi3
+name: Deploy to RPi3
 
 on:
   workflow_dispatch:
