@@ -129,9 +129,11 @@ class DashboardTest {
                 vm.cert = cert.certificate.encoded
             }
             ui.onNodeWithText("비밀번호").performTextInput("test-only-password")
+            ui.onNodeWithText("자동 로그인").performScrollTo().performClick()
             ui.onNodeWithText("로그인").performScrollTo().performClick()
             ui.waitUntil(30000) { !vm.busy }
             assertEquals("", vm.error)
+            assertFalse(ui.activity.getSharedPreferences("connection", 0).contains("password"))
             assertTrue(vm.hasKey)
             assertEquals(2, vm.readings.size)
             ui.runOnIdle {
@@ -180,6 +182,75 @@ class DashboardTest {
             ui.onNodeWithText("세션이 만료됐습니다. 다시 로그인하세요.").assertExists()
             ui.onNodeWithText("로그인").assertExists()
             assertFalse(ui.runOnIdle { Dashboard(ui.activity.application).signedIn })
+        }
+    }
+
+    @Test fun savedAccountAndAutomaticLogin() {
+        val app = ui.activity.application
+        val prefs = app.getSharedPreferences("connection", 0)
+        val cert = HeldCertificate.Builder().addSubjectAlternativeName("127.0.0.1").build()
+        val tls = HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Dashboard::class.java] }
+        fun restart(): Dashboard {
+            val next = ui.runOnIdle { Dashboard(app) }
+            ui.waitUntil(15000) { !next.busy }
+            return next
+        }
+        MockWebServer().use { server ->
+            server.useHttps(tls.sslSocketFactory(), false)
+            server.start()
+            fun success() {
+                server.enqueue(MockResponse().setBody("""{"access_token":"fake-session"}"""))
+                server.enqueue(MockResponse().setBody("[]"))
+            }
+            fun signOut() {
+                server.enqueue(MockResponse().setResponseCode(204))
+                ui.onNodeWithContentDescription("설정").performClick()
+                ui.onNodeWithText("로그아웃 및 연결 변경").performClick()
+                ui.waitUntil(10000) {
+                    ui.onAllNodes(hasText("로그인") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                }
+                ui.onNodeWithText("자동 로그인").assertIsOff()
+            }
+            ui.onNodeWithContentDescription("설정").performClick()
+            ui.runOnIdle {
+                vm.address = "https://127.0.0.1:${server.port}"
+                vm.username = "demo"
+                vm.cert = cert.certificate.encoded
+            }
+            ui.onNodeWithText("비밀번호").performTextInput("sample-password")
+            ui.onNodeWithText("계정 저장").performScrollTo().performClick()
+            success()
+            ui.onNodeWithText("로그인").performScrollTo().performClick()
+            ui.waitUntil(15000) { !vm.busy }
+            assertTrue(vm.signedIn)
+            assertFalse(prefs.contains("session"))
+            assertFalse(prefs.all.values.contains("sample-password"))
+            val manual = restart()
+            assertTrue(manual.settings && !manual.signedIn)
+            assertEquals("demo", manual.username)
+            assertEquals(2, server.requestCount)
+            signOut()
+            ui.waitUntil(10000) { server.requestCount == 3 }
+            ui.onNodeWithText("자동 로그인").performScrollTo().performClick()
+            success()
+            ui.onNodeWithText("로그인").performScrollTo().performClick()
+            ui.waitUntil(15000) { !vm.busy }
+            assertTrue(vm.signedIn)
+            repeat(3) { server.takeRequest(2, TimeUnit.SECONDS) }
+            val login = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+            assertEquals("sample-password", JSONObject(login.body.readUtf8()).getString("password"))
+            server.enqueue(MockResponse().setResponseCode(401))
+            success()
+            assertTrue(restart().signedIn)
+            assertEquals(8, server.requestCount)
+            signOut()
+            assertFalse(prefs.contains("session"))
+            ui.onNodeWithText("서버 주소").performTextReplacement("https://example.com")
+            ui.onNodeWithText("로그인").assertIsNotEnabled()
+            ui.onNodeWithText("계정 저장").performScrollTo().performClick()
+            assertFalse(prefs.contains("password"))
+            assertFalse(prefs.contains("user"))
         }
     }
 

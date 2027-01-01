@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -138,12 +140,21 @@ private fun Title(text: String) {
 }
 
 @Composable
+private fun LoginOption(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = change)
+        .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, onCheckedChange = null, enabled = enabled)
+        Text(label, Modifier.padding(start = 8.dp))
+    }
+}
+
+@Composable
 private fun Settings(vm: Dashboard) {
     val pick = filePicker(vm::certificate)
-    var password by remember { mutableStateOf("") }
+    var password by remember(vm.address, vm.username, vm.cert) { mutableStateOf("") }
     var confirmHttp by remember { mutableStateOf(false) }
     val http = vm.address.trim().startsWith("http://")
-    val connect = { vm.login(password); password = "" }
+    val connect = { vm.login(password) }
     BackHandler { vm.settings = false }
     Page {
         Text("엔드포인트", fontWeight = FontWeight.Bold, color = Accent)
@@ -154,6 +165,10 @@ private fun Settings(vm: Dashboard) {
             Text(vm.username)
             OutlinedButton(onClick = vm::logout) { Text("로그아웃 및 연결 변경") }
         } else {
+            LaunchedEffect(vm.address, vm.username, vm.cert, vm.rememberAccount) {
+                val saved = vm.savedPassword()
+                if (password.isEmpty() && saved != null) password = saved
+            }
             OutlinedTextField(vm.address, { vm.address = it; vm.cert = null },
                 label = { Text("서버 주소") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -178,6 +193,13 @@ private fun Settings(vm: Dashboard) {
                 singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !vm.busy,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                LoginOption("계정 저장", vm.rememberAccount, !vm.busy) { vm.rememberAccount(it) }
+                LoginOption("자동 로그인", vm.autoLogin, !vm.busy) { vm.autoLogin = it }
+            }
+            if (vm.rememberAccount) {
+                Text("이 기기에 아이디와 암호화된 비밀번호를 저장합니다.", color = Muted)
+            }
             Button(onClick = { if (http) confirmHttp = true else connect() },
                 enabled = !vm.busy && vm.username.isNotBlank() && password.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(13.dp)) {

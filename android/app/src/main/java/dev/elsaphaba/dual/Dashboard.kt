@@ -19,6 +19,9 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
     private var task: Job? = null
     var address by mutableStateOf(prefs.getString("url", "https://127.0.0.1:18443")!!)
     var username by mutableStateOf(prefs.getString("user", "operator")!!)
+    var rememberAccount by mutableStateOf(prefs.contains("password"))
+        private set
+    var autoLogin by mutableStateOf(prefs.contains("session"))
     var cert by mutableStateOf(prefs.getString("cert", null)?.let { Base64.getDecoder().decode(it) })
     var signedIn by mutableStateOf(false)
     var busy by mutableStateOf(false)
@@ -33,7 +36,7 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
     var overview by mutableIntStateOf(0)
         private set
     var draft by mutableStateOf<Device?>(null)
-    var settings by mutableStateOf(false)
+    var settings by mutableStateOf(rememberAccount && !autoLogin)
     var deviceTab by mutableStateOf(false)
     var historyMode by mutableStateOf(false)
         private set
@@ -65,24 +68,50 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun binding(url: String, user: String) =
-        "session\u0000$url\u0000$user\u0000" + (cert?.let { hash(it) } ?: "")
+    private fun binding(kind: String, url: String, user: String) =
+        "$kind\u0000$url\u0000$user\u0000" + (cert?.let { hash(it) } ?: "")
+
+    fun rememberAccount(enabled: Boolean) {
+        rememberAccount = enabled
+        if (!enabled) prefs.edit { remove("password"); remove("user") }
+    }
+
+    suspend fun savedPassword(): String? {
+        if (!rememberAccount || address != prefs.getString("url", null) ||
+            username != prefs.getString("user", null) ||
+            cert?.let { Base64.getEncoder().encodeToString(it) } != prefs.getString("cert", null)) return null
+        val saved = prefs.getString("password", null) ?: return null
+        val slot = binding("password", address, username)
+        return io { runCatching { vault.open(slot, saved).decodeToString() }.getOrNull() }
+    }
 
     init {
         prefs.getString("session", null)?.let { saved ->
             perform {
-                client = io {
-                    val token = vault.open(binding(address, username), saved).decodeToString()
-                    Client(address, username, cert, token)
+                val preferred = prefs.getString("selected", null)
+                try {
+                    val slot = binding("session", address, username)
+                    client = io { Client(address, username, cert, vault.open(slot, saved).decodeToString()) }
+                    signedIn = true
+                    loadList(preferred, autoFetch)
+                } catch (e: HttpError) {
+                    if (e.code != 401 || !address.startsWith("https://")) throw e
+                    val password = savedPassword() ?: throw e
+                    clearSession()
+                    autoLogin = true
+                    connect(password, preferred)
                 }
-                signedIn = true
-                loadList(prefs.getString("selected", null), autoFetch)
             }
         }
     }
 
     private fun clearSession() {
-        prefs.edit { remove("session"); remove("selected") }
+        autoLogin = false
+        prefs.edit {
+            remove("session")
+            remove("selected")
+            if (!rememberAccount) remove("user")
+        }
         settings = true
         deviceTab = false
         client = null
@@ -133,11 +162,15 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
 
     private suspend fun <T> io(block: () -> T) = withContext(Dispatchers.IO) { block() }
 
-    fun login(password: String) = perform {
+    fun login(password: String) = perform { connect(password, null) }
+
+    private suspend fun connect(password: String, preferred: String?) {
         val url = origin(address)
         val name = username.trim()
         val connection = io { Client(url, name, cert) }
-        val saved = io { vault.seal(binding(url, name), connection.login(password).toByteArray()) }
+        val token = io { connection.login(password) }
+        val session = if (autoLogin) io { vault.seal(binding("session", url, name), token.toByteArray()) } else null
+        val saved = if (rememberAccount) io { vault.seal(binding("password", url, name), password.toByteArray()) } else null
         client = connection
         signedIn = true
         settings = false
@@ -145,12 +178,13 @@ class Dashboard(app: Application) : AndroidViewModel(app) {
         address = url
         username = name
         prefs.edit {
-            putString("session", saved)
+            putString("session", session)
+            putString("password", saved)
             putString("url", url)
-            putString("user", name)
+            putString("user", if (rememberAccount || autoLogin) name else null)
             putString("cert", cert?.let { Base64.getEncoder().encodeToString(it) })
         }
-        loadList(null, autoFetch)
+        loadList(preferred, autoFetch)
     }
 
     fun logout() {
