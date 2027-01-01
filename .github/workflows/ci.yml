@@ -1,0 +1,39 @@
+name: Verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [esp32, esp32c3, esp32c6, esp32h2]
+    container: espressif/idf:v5.5.2
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          bash tools/build.sh "${{ matrix.target }}"
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -e 'tools[test]'
+      - run: python -m pytest -q tests/tools
+      - run: python -m ruff check tools tests/tools
+      - run: python -m mypy tools/src
+      - run: cmake -S tests/host -B build/host && cmake --build build/host
+      - run: ctest --test-dir build/host --output-on-failure --no-tests=error
+      - name: Check host memory and undefined behavior
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          cmake -S tests/host -B build/sanitize -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -no-pie"
+          cmake --build build/sanitize
+          ctest --test-dir build/sanitize --output-on-failure --no-tests=error

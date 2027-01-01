@@ -1,0 +1,168 @@
+diff --git a/Auth/token_cache.py b/Auth/token_cache.py
+index aea5658..4af2b1e 100644
+--- a/Auth/token_cache.py
++++ b/Auth/token_cache.py
+@@ -6,7 +6,7 @@
+ import json
+ import os
+ 
+-SECRETS_FILE = 'secrets.json'
++SECRETS_FILE = os.environ.get("GOOGLE_SECRETS_FILE", "secrets.json")
+ 
+ def get_cached_value_or_set(name: str, generator: callable):
+ 
+@@ -47,8 +47,11 @@ def set_cached_value(name: str, value: str):
+     else:
+         data = {}
+     data[name] = value
+-    with open(secrets_file, 'w') as file:
++    import tempfile
++    with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(secrets_file),
++                                     delete=False) as file:
+         json.dump(data, file)
++    os.replace(file.name, secrets_file)
+ 
+ 
+ def _get_secrets_file():
+diff --git a/Auth/token_retrieval.py b/Auth/token_retrieval.py
+index ebeecae..d12e954 100644
+--- a/Auth/token_retrieval.py
++++ b/Auth/token_retrieval.py
+@@ -20,6 +20,8 @@ def request_token(username, scope, play_services = False):
+         service='oauth2:https://www.googleapis.com/auth/' + scope,
+         app=request_app,
+         client_sig='38918a453d07199354f8b19af05ec6562ced5788')
++    if not auth_response.get("Auth"):
++        raise PermissionError("Authentication rejected")
+     token = auth_response['Auth']
+ 
+     return token
+\ No newline at end of file
+diff --git a/NovaApi/ExecuteAction/LocateTracker/decrypt_locations.py b/NovaApi/ExecuteAction/LocateTracker/decrypt_locations.py
+index c0e7033..ff74785 100644
+--- a/NovaApi/ExecuteAction/LocateTracker/decrypt_locations.py
++++ b/NovaApi/ExecuteAction/LocateTracker/decrypt_locations.py
+@@ -67,7 +67,7 @@ def retrieve_identity_key(device_registration: DeviceRegistration) -> bytes:
+             exit(1)
+ 
+ 
+-def decrypt_location_response_locations(device_update_protobuf):
++def decrypt_location_response_locations(device_update_protobuf, *, structured=False):
+ 
+     device_registration = device_update_protobuf.deviceMetadata.information.deviceRegistration
+ 
+@@ -124,6 +124,19 @@ def decrypt_location_response_locations(device_update_protobuf):
+             )
+             location_time_array.append(wrapped_location)
+ 
++    if structured:
++        reports = []
++        for loc in location_time_array:
++            if loc.status == Common_pb2.Status.SEMANTIC:
++                continue
++            point = DeviceUpdate_pb2.Location.FromString(loc.decrypted_location)
++            lat, lon = point.latitude / 1e7, point.longitude / 1e7
++            if not (-90 <= lat <= 90 and -180 <= lon <= 180 and loc.time > 0):
++                raise ValueError("Invalid location")
++            reports.append(dict(latitude=lat, longitude=lon, timestamp=loc.time,
++                                accuracy=loc.accuracy, own=loc.is_own_report))
++        return sorted(reports, key=lambda item: item["timestamp"], reverse=True)
++
+     print("-" * 40)
+     print("[DecryptLocations] Decrypted Locations:")
+ 
+diff --git a/NovaApi/ExecuteAction/LocateTracker/location_request.py b/NovaApi/ExecuteAction/LocateTracker/location_request.py
+index e7233ea..87319c6 100644
+--- a/NovaApi/ExecuteAction/LocateTracker/location_request.py
++++ b/NovaApi/ExecuteAction/LocateTracker/location_request.py
+@@ -25,7 +25,7 @@ def create_location_request(canonic_device_id, fcm_registration_id, request_uuid
+     return serialize_action_request(action_request)
+ 
+ 
+-def get_location_data_for_device(canonic_device_id, name, timeout=30):
++def get_location_data_for_device(canonic_device_id, name, timeout=30, *, structured=False):
+ 
+     print(f"[LocationRequest] Requesting location data for {name}...")
+ 
+@@ -50,6 +50,13 @@ def get_location_data_for_device(canonic_device_id, name, timeout=30):
+             raise RuntimeError("Location request rejected")
+         if not ready.wait(timeout):
+             raise TimeoutError("Location notification timed out")
++        if structured:
++            try:
++                return decrypt_location_response_locations(result, structured=True)
++            except PermissionError:
++                raise
++            except (Exception, SystemExit) as exc:
++                raise ValueError("Decryption failed") from exc
+         return decrypt_location_response_locations(result)
+     finally:
+         receiver.unregister_callback(handle_location_response)
+diff --git a/NovaApi/nova_request.py b/NovaApi/nova_request.py
+index 6db6f92..0b2f09e 100644
+--- a/NovaApi/nova_request.py
++++ b/NovaApi/nova_request.py
+@@ -28,6 +28,8 @@ def nova_request(api_scope, hex_payload):
+ 
+     response = requests.post(url, headers=headers, data=payload, timeout=30)
+ 
++    if response.status_code in (401, 403):
++        raise PermissionError("Authentication rejected")
+     if response.status_code == 200:
+         return response.content.hex()
+     else:
+diff --git a/SpotApi/UploadPrecomputedPublicKeyIds/upload_precomputed_public_key_ids.py b/SpotApi/UploadPrecomputedPublicKeyIds/upload_precomputed_public_key_ids.py
+index 6f8afdb..3ac1288 100644
+--- a/SpotApi/UploadPrecomputedPublicKeyIds/upload_precomputed_public_key_ids.py
++++ b/SpotApi/UploadPrecomputedPublicKeyIds/upload_precomputed_public_key_ids.py
+@@ -12,7 +12,7 @@ from SpotApi.CreateBleDevice.util import hours_to_seconds
+ from SpotApi.spot_request import spot_request
+ 
+ 
+-def refresh_custom_trackers(device_list: DevicesList):
++def refresh_custom_trackers(device_list: DevicesList, *, strict=False):
+ 
+     request = UploadPrecomputedPublicKeyIdsRequest()
+     needs_upload = False
+@@ -41,7 +41,10 @@ def refresh_custom_trackers(device_list: DevicesList):
+         try:
+             bytes_data = request.SerializeToString()
+             spot_request("UploadPrecomputedPublicKeyIds", bytes_data)
++            return True
+         except Exception as e:
++            if strict:
++                raise
+             print(f"[UploadPrecomputedPublicKeyIds] Failed to refresh custom trackers. Please file a bug report. Continuing... {str(e)}")
+ 
+ 
+diff --git a/SpotApi/spot_request.py b/SpotApi/spot_request.py
+index 4c4bc37..c5c598e 100644
+--- a/SpotApi/spot_request.py
++++ b/SpotApi/spot_request.py
+@@ -5,7 +5,6 @@
+ 
+ import httpx
+ import h2 # required for httpx to support HTTP/2
+-from bs4 import BeautifulSoup
+ 
+ from Auth.spot_token_retrieval import get_spot_token
+ from Auth.username_provider import get_username
+@@ -30,11 +29,9 @@ def spot_request(api_scope: str, payload: bytes) -> bytes:
+     with httpx.Client(http2=True, timeout=30.0) as client:
+         response = client.post(url, headers=headers, content=payload)
+ 
+-        if response.status_code == 200:
+-            result = GrpcParser.extract_grpc_payload(response.content)
+-            return result
+-        else:
+-            soup = BeautifulSoup(response.text, 'html.parser')
+-            print("[NovaRequest] Error: ", soup.get_text())
+-
+-    return b''
+\ No newline at end of file
++        if response.status_code in (401, 403):
++            raise PermissionError("Authentication rejected")
++        response.raise_for_status()
++        if response.headers.get("grpc-status", "0") != "0":
++            raise RuntimeError("Spot request failed")
++        return GrpcParser.extract_grpc_payload(response.content)

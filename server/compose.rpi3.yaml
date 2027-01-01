@@ -1,0 +1,9 @@
+services:
+  findmy-db:
+    restart: unless-stopped
+  findmy-api:
+    restart: unless-stopped
+  findmy-apple:
+    restart: unless-stopped
+  findmy-google:
+    restart: unless-stopped

@@ -1,0 +1,81 @@
+name: Deploy Dual FindMy to HongServer-RPi3
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/RPi3.yml
+      - compose.yaml
+      - server/**
+      - '!server/**/*.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dual-findmy-rpi3
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify the Compose stack with disposable volumes
+        env:
+          COMPOSE_FILE: compose.yaml:server/compose.rpi3.yaml
+        run: |
+          python -m pip install cryptography
+          python server/forks/prepare.py
+          python server/init_local.py
+          docker compose config --quiet
+          python server/verify_phase1.py
+
+      - name: Deploy verified commit to RPi3 via SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+        with:
+          host: ${{ secrets.RPI3_SERVER_HOST }}
+          username: ${{ secrets.RPI3_SERVER_USER }}
+          key: ${{ secrets.RPI3_SSH_PRIVATE_KEY }}
+          envs: DEPLOY_SHA
+          command_timeout: 40m
+          script: |
+            set -eu
+            cd /home/elsaphaba/HongDev/Dual_FindMy_ESP32
+            docker info >/dev/null
+            docker compose version
+            git diff --quiet HEAD -- || { echo "Tracked files have local changes"; exit 1; }
+            git fetch --no-tags origin "$DEPLOY_SHA"
+            git checkout --detach "$DEPLOY_SHA"
+            test "$(git rev-parse HEAD)" = "$DEPLOY_SHA"
+
+            python3 server/forks/prepare.py
+            if [ ! -d server/tls ]; then
+              volumes=$(docker volume ls -q)
+              if printf '%s\n' "$volumes" | grep -qx dual_findmy_esp32_database; then
+                echo "Restore server/tls for the existing database before deploying"
+                exit 1
+              fi
+              python3 server/init_local.py
+            fi
+            for file in db_password cert.pem key.pem; do
+              test -s "server/tls/$file" || { echo "Missing server/tls/$file"; exit 1; }
+            done
+
+            compose() {
+              docker compose -p dual_findmy_esp32 -f compose.yaml -f server/compose.rpi3.yaml "$@"
+            }
+            compose config --quiet
+            COMPOSE_PARALLEL_LIMIT=1 compose build
+            compose up -d --no-build --wait --wait-timeout 180
+            compose ps

@@ -1,0 +1,27 @@
+/build*/
+**/__pycache__/
+*.egg-info/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pio/
+.vscode/
+/sdkconfig
+/sdkconfig.old
+/output/
+*.keys
+*_devices.json
+*_keyfile
+*.dfmk
+*.bin
+*.pem
+.env*
+/server/forks/apple/
+/server/forks/google/
+/server/tls/
+*FindMy Key*.txt
+google_secrets.json
+/macless-haystach_volume_backup_*/
+/macless-haystach_volume_backup_*.zip

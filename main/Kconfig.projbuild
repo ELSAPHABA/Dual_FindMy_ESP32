@@ -1,0 +1,27 @@
+menu "Dual FindMy"
+config DFM_APPLE
+    bool "Validate and select Apple records"
+    default y
+config DFM_GOOGLE
+    bool "Validate and select Google records"
+    default y
+config DFM_LAB_STATIC
+    bool "Allow unverified static address policy on a consenting test board"
+    depends on DFM_APPLE
+    default n
+config DFM_DWELL_MS
+    int "Dual mode dwell time in milliseconds"
+    range 100 60000
+    default 1500
+config DFM_CONSOLE
+    bool "Local console control"
+    default y
+config DFM_STOP_GPIO
+    int "Optional active-low stop input (-1 disables)"
+    range -1 48
+    default -1
+config DFM_LED_GPIO
+    int "Optional active-high advertising indicator (-1 disables)"
+    range -1 48
+    default -1
+endmenu
